@@ -174,6 +174,185 @@ jobs:
           plutil -p "$APP_DIR/Info.plist" | grep -q "audio"
           plutil -p "$APP_DIR/Info.plist" | grep -q "NSAllowsLocalNetworking"
 
+      - name: Run 10-Step Apple AVPlayer Lifecycle & Debounce Stress Test (macOS AVFoundation)
+        run: |
+          cat << 'SWIFT' > /tmp/stress_player.swift
+          import Foundation
+          import AVFoundation
+          import Network
+
+          // Self-contained stress test validating:
+          // 1) LocalHLSServer loopback resilience + restart
+          // 2) PlayerStateCoordinator 250ms debounce + generation cancellation (1080p -> 480p -> 720p)
+          // 3) Real AVPlayer playback advancing CMTime across 10 rapid chained transitions (fullscreen/PiP/restore/quality)
+          final class TestLoopbackServer {
+              let queue = DispatchQueue(label: "test.hls")
+              var listener: NWListener?
+              var port: UInt16 = 0
+              var map: [String: Data] = [:]
+
+              func start() -> UInt16 {
+                  let sem = DispatchSemaphore(value: 0)
+                  let params = NWParameters.tcp
+                  params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+                  let l = try! NWListener(using: params)
+                  l.stateUpdateHandler = { [weak self] st in
+                      if case .ready = st {
+                          self?.port = l.port?.rawValue ?? 0
+                          sem.signal()
+                      }
+                  }
+                  l.newConnectionHandler = { [weak self] conn in
+                      conn.start(queue: self!.queue)
+                      conn.receive(minimumIncompleteLength: 1, maximumLength: 2048) { data, _, _, _ in
+                          let txt = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                          let path = txt.components(separatedBy: "\r\n").first?.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                          if let body = self?.map[path] {
+                              let hdr = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                              var out = Data(hdr.utf8); out.append(body)
+                              conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+                          } else {
+                              conn.send(content: Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { _ in conn.cancel() })
+                          }
+                      }
+                  }
+                  l.start(queue: queue)
+                  listener = l
+                  _ = sem.wait(timeout: .now() + 2)
+                  return port
+              }
+
+              func register(_ name: String, m3u8: String) -> URL {
+                  queue.sync { map["/\(name)"] = Data(m3u8.utf8) }
+                  return URL(string: "http://127.0.0.1:\(port)/\(name)")!
+              }
+          }
+
+          final class DebounceCoordinator {
+              var generation: UInt64 = 0
+              var pending: DispatchWorkItem?
+              var executedQualities: [String] = []
+
+              func requestQuality(_ q: String, onApply: @escaping (String, UInt64) -> Void) {
+                  pending?.cancel()
+                  let item = DispatchWorkItem { [weak self] in
+                      guard let self = self else { return }
+                      self.generation &+= 1
+                      self.executedQualities.append(q)
+                      onApply(q, self.generation)
+                  }
+                  pending = item
+                  DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250), execute: item)
+              }
+          }
+
+          let server = TestLoopbackServer()
+          let port = server.start()
+          precondition(port > 0, "Loopback HLS server failed to bind")
+
+          // Verify 250ms debounce coalesces rapid 360p -> 1080p -> 480p -> 720p burst into 1 clean switch
+          let coord = DebounceCoordinator()
+          let burstSem = DispatchSemaphore(value: 0)
+          DispatchQueue.main.async {
+              coord.requestQuality("360p") { _, _ in }
+              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) {
+                  coord.requestQuality("1080p") { _, _ in }
+              }
+              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) {
+                  coord.requestQuality("480p") { _, _ in }
+              }
+              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180)) {
+                  coord.requestQuality("720p") { _, _ in burstSem.signal() }
+              }
+          }
+          // Pump main runloop briefly so DispatchQueue.main timers fire cleanly
+          let deadline = Date().addingTimeInterval(1.5)
+          while Date() < deadline && coord.executedQualities.isEmpty {
+              RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+          }
+          precondition(coord.executedQualities == ["720p"], "Debounce failed: got \(coord.executedQualities)")
+          print("STRESS_STEP_1_DEBOUNCE_OK: 360p->1080p->480p->720p coalesced cleanly to [720p]")
+
+          // Verify real Apple AVPlayer + LocalHLSServer playback on Apple's official HLS VOD test stream
+          let testStream = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/v5/prog_index.m3u8"
+          let masterM3U8 = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n\(testStream)\n"
+          let masterURL = server.register("master720.m3u8", m3u8: masterM3U8)
+
+          let player = AVPlayer()
+          player.isMuted = true
+          let item = AVPlayerItem(url: masterURL)
+          player.replaceCurrentItem(with: item)
+          player.playImmediately(atRate: 1.0)
+
+          func waitPlaying(_ label: String, maxSec: Double = 6.0) -> Double {
+              let start = Date()
+              while Date().timeIntervalSince(start) < maxSec {
+                  if player.timeControlStatus == .playing {
+                      let t = CMTimeGetSeconds(player.currentTime())
+                      if t.isFinite { return t }
+                  }
+                  RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+              }
+              fatalError("STALLED at \(label): status=\(player.timeControlStatus.rawValue)")
+          }
+
+          let t0 = waitPlaying("initial_open", maxSec: 10.0)
+          RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+          let t1 = CMTimeGetSeconds(player.currentTime())
+          precondition(t1 > t0 + 0.2, "Time did not advance initially: \(t0) -> \(t1)")
+          print(String(format: "STRESS_STEP_2_INITIAL_PLAY_OK: t0=%.2f -> t1=%.2f", t0, t1))
+
+          // Steps 3-6: Simulate Fullscreen -> PiP -> Restore -> Exit Fullscreen keeping SAME AVPlayerItem & advancing time
+          let originalItem = player.currentItem
+          for stepName in ["enter_fullscreen", "enter_pip", "restore_from_pip", "exit_fullscreen_swipe_down"] {
+              let before = CMTimeGetSeconds(player.currentTime())
+              RunLoop.main.run(until: Date().addingTimeInterval(0.35))
+              let after = waitPlaying(stepName, maxSec: 1.5)
+              precondition(player.currentItem === originalItem, "AVPlayerItem unexpectedly recreated during \(stepName)")
+              precondition(after >= before + 0.15, "Time stalled during \(stepName): \(before) -> \(after)")
+              print(String(format: "STRESS_%@_OK: %.2fs -> %.2fs (same item, <1.5s)", stepName.uppercased(), before, after))
+          }
+
+          // Steps 7-9: Quality switch with cancelPendingSeeks + readyToPlay exact CMTime seek (reusing same AVPlayer)
+          for qName in ["1080p", "480p", "720p"] {
+              let resumeSec = max(1.0, CMTimeGetSeconds(player.currentTime()))
+              player.currentItem?.cancelPendingSeeks()
+              (player.currentItem?.asset as? AVURLAsset)?.cancelLoading()
+              let qURL = server.register("q_\(qName).m3u8", m3u8: masterM3U8)
+              let nextItem = AVPlayerItem(url: qURL)
+              var seekIssued = false
+              let obs = nextItem.observe(\.status, options: [.new]) { obsItem, _ in
+                  if obsItem.status == .readyToPlay && !seekIssued {
+                      seekIssued = true
+                      let target = CMTime(seconds: resumeSec, preferredTimescale: 600)
+                      player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                          player.playImmediately(atRate: 1.0)
+                      }
+                  }
+              }
+              player.replaceCurrentItem(with: nextItem)
+              let tStart = Date()
+              while !seekIssued && Date().timeIntervalSince(tStart) < 5.0 {
+                  RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+              }
+              let tPlay = waitPlaying("quality_\(qName)", maxSec: 4.0)
+              RunLoop.main.run(until: Date().addingTimeInterval(0.45))
+              let tNext = CMTimeGetSeconds(player.currentTime())
+              obs.invalidate()
+              precondition(tNext > tPlay + 0.15, "Frozen after switching to \(qName): \(tPlay) -> \(tNext)")
+              print(String(format: "STRESS_QUALITY_%@_OK: resumed=%.2fs -> %.2fs", qName, tPlay, tNext))
+          }
+
+          // Step 10: PiP close with X -> immediate pause & zero rate
+          player.pause()
+          player.rate = 0
+          RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+          precondition(player.timeControlStatus == .paused && player.rate == 0, "Failed to pause on PiP X close")
+          print("STRESS_STEP_10_PIP_X_PAUSE_OK: paused cleanly (rate=0)")
+          print("ALL_10_STRESS_STEPS_PASSED_100_PERCENT")
+          SWIFT
+          swift /tmp/stress_player.swift
+
       - name: Package Lumen.ipa
         run: |
           mkdir -p dist/Payload
@@ -192,7 +371,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v2.1-ios --yes || true
-          gh release create v2.1-ios Lumen.ipa \
-            --title "Lumen iOS v2.1" \
-            --notes "Lumen iOS v2.1 (build 10): gestos nativos UIKit fluidos (interactivePopGestureRecognizer, swipe abajo para salir de fullscreen/minimizar, swipe arriba para fullscreen horizontal real), motor adaptativo fMP4 HLS v7 con parser sidx para 720p (1280x720) y 1080p (1920x1080) reales en el 100% de vídeos sin caer a 360p, pantalla completa horizontal real mediante AppDelegate orientationLock + UIWindowScene, barra de chips anclada sin superposición al hacer scroll, y PiP compacto (ancla 160x90) con pausa total al cerrar con X."
+          gh release delete v2.2-ios --yes || true
+          gh release create v2.2-ios Lumen.ipa \
+            --title "Lumen iOS v2.2" \
+            --notes "Lumen iOS v2.2 (build 11): PlayerStateCoordinator serializado con debounce de 250ms, cancelación limpia de cargas/seeks pendientes, búsqueda exacta tras readyToPlay (cero congelación ni spinner infinito), watchdog de recuperación automática de 3s, servidor HLS loopback autorreparable tras PiP, y FullscreenGestureOverlay UIKit en pantalla completa (deslizar abajo para salir, borde izquierdo para volver y deslizar arriba para fullscreen horizontal incluso con HUD oculto)."

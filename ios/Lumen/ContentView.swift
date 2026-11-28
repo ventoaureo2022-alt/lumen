@@ -4,6 +4,7 @@ import UIKit
 struct ContentView: View {
     @StateObject private var model = LumenWebModel()
     @State private var expandedDragY: CGFloat = 0
+    @State private var expandedDragX: CGFloat = 0
     @State private var miniDragY: CGFloat = 0
     @State private var controlsVisible = true
     @State private var controlsHideWorkItem: DispatchWorkItem?
@@ -41,6 +42,15 @@ struct ContentView: View {
         scheduleControlsAutoHide()
     }
 
+    private func toggleControlsVisibility() {
+        if controlsVisible {
+            controlsHideWorkItem?.cancel()
+            withAnimation(.easeOut(duration: 0.2)) { controlsVisible = false }
+        } else {
+            showControlsTemporarily()
+        }
+    }
+
     private func triggerSeekRipple(_ text: String) {
         withAnimation(.spring(response: 0.22, dampingFraction: 0.8)) {
             seekRippleText = text
@@ -63,257 +73,285 @@ struct ContentView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            obsidianBg.ignoresSafeArea()
+        // Full-screen GeometryReader so touches reach 100% of Landscape Fullscreen edges (incl. left edge swipe!)
+        // while inline UI strictly respects geo.safeAreaInsets.top & geo.safeAreaInsets.bottom.
+        GeometryReader { geo in
+            let safeTop = geo.safeAreaInsets.top
+            let safeBottom = geo.safeAreaInsets.bottom
+            let safeLeading = geo.safeAreaInsets.leading
+            let safeTrailing = geo.safeAreaInsets.trailing
+            let screenW = geo.size.width
+            let screenH = geo.size.height
 
-            GeometryReader { geo in
-                let isPortrait = geo.size.height >= geo.size.width
-                let isCompactWidth = geo.size.width <= 390 // Display Zoom detection
-                let topBarHeight: CGFloat = isCompactWidth ? 46 : 50
-                let dockHeight: CGFloat = isCompactWidth ? 58 : 62
-                let miniHeight: CGFloat = 56
-                let isFullscreen = model.nativePlayer.isFullscreen
-                let isExpanded = model.nativePlayer.isVisible && !model.nativePlayer.isMinimized
-                let isMini = model.nativePlayer.isVisible && model.nativePlayer.isMinimized && !model.isShortsRoute
-                let showTopBar = !isExpanded && !model.isShortsRoute && !isFullscreen
-                let showDock = !isExpanded && !isFullscreen
+            let isPortrait = screenH >= screenW
+            let isCompactWidth = screenW <= 390 // Display Zoom detection
+            let topBarHeight: CGFloat = isCompactWidth ? 46 : 50
+            let dockHeight: CGFloat = isCompactWidth ? 58 : 62
+            let miniHeight: CGFloat = 56
+            let isFullscreen = model.nativePlayer.isFullscreen
+            let isExpanded = model.nativePlayer.isVisible && !model.nativePlayer.isMinimized
+            let isMini = model.nativePlayer.isVisible && model.nativePlayer.isMinimized && !model.isShortsRoute
+            let showTopBar = !isExpanded && !model.isShortsRoute && !isFullscreen
+            let showDock = !isExpanded && !isFullscreen
 
-                let fullScreenW = geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing
-                let fullScreenH = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+            let raw16x9 = (screenW * 9.0 / 16.0).rounded()
+            let maxInlineHeight = isPortrait ? min(raw16x9, ((screenH - safeTop) * 0.42).rounded()) : min(raw16x9, ((screenH - safeTop) * 0.58).rounded())
+            let playerWidth: CGFloat = screenW
+            let fullPlayerHeight: CGFloat = isFullscreen ? screenH : maxInlineHeight
+            let webTopInset: CGFloat = isExpanded ? (safeTop + maxInlineHeight) : (showTopBar ? (safeTop + topBarHeight) : safeTop)
+            let dockBottomPad: CGFloat = max(safeBottom, 10)
+            let totalBottomDockInset: CGFloat = (showDock ? (dockHeight + dockBottomPad + 10) : safeBottom) + (isMini ? (miniHeight + 10) : 0)
+            let miniWidth = screenW - (isCompactWidth ? 24 : 32)
 
-                let raw16x9 = (geo.size.width * 9.0 / 16.0).rounded()
-                let maxInlineHeight = isPortrait ? min(raw16x9, (geo.size.height * 0.42).rounded()) : min(raw16x9, (geo.size.height * 0.58).rounded())
-                let playerWidth: CGFloat = isFullscreen ? fullScreenW : geo.size.width
-                let fullPlayerHeight: CGFloat = isFullscreen ? fullScreenH : maxInlineHeight
-                let webTopInset: CGFloat = isExpanded ? maxInlineHeight : (showTopBar ? topBarHeight : 0)
-                let dockBottomPad: CGFloat = max(geo.safeAreaInsets.bottom, 10)
-                let totalBottomDockInset: CGFloat = (showDock ? (dockHeight + dockBottomPad + 10) : geo.safeAreaInsets.bottom) + (isMini ? (miniHeight + 10) : 0)
-                let miniWidth = geo.size.width - (isCompactWidth ? 24 : 32)
+            let activeLayerW: CGFloat = model.nativePlayer.isCompactPiPAnchor ? 160 : (isMini ? 68 : playerWidth)
+            let activeLayerH: CGFloat = model.nativePlayer.isCompactPiPAnchor ? 90 : (isMini ? 38 : fullPlayerHeight)
 
-                let activeLayerW: CGFloat = model.nativePlayer.isCompactPiPAnchor ? 160 : (isMini ? 68 : playerWidth)
-                let activeLayerH: CGFloat = model.nativePlayer.isCompactPiPAnchor ? 90 : (isMini ? 38 : fullPlayerHeight)
+            ZStack(alignment: .top) {
+                obsidianBg
 
-                ZStack(alignment: .top) {
-                    // 1. WebView strictly below TopBar or Inline Player (preserves native iOS back/forward edge swipe)
-                    YouTubeWebView(model: model)
-                        .padding(.top, isFullscreen ? 0 : webTopInset)
-                        .opacity(isFullscreen ? 0 : 1)
-                        .clipped()
-                        .ignoresSafeArea(edges: [.bottom])
+                // 1. WebView strictly below Dynamic Island Safe Area + TopBar/Inline Player
+                YouTubeWebView(model: model)
+                    .padding(.top, isFullscreen ? 0 : webTopInset)
+                    .opacity(isFullscreen ? 0 : 1)
+                    .clipped()
 
-                    // 2. Native Apple Liquid Glass Lumen Top Header
-                    if showTopBar {
-                        VStack(spacing: 0) {
-                            lumenTopBar(height: topBarHeight, isCompact: isCompactWidth)
-                            if model.isSearchActive && !model.searchSuggestions.isEmpty {
-                                searchSuggestionsDropdown(width: geo.size.width)
-                            }
+                // 2. Native Apple Liquid Glass Lumen Top Header (strictly below Dynamic Island)
+                if showTopBar {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: safeTop)
+                        lumenTopBar(height: topBarHeight, isCompact: isCompactWidth)
+                        if model.isSearchActive && !model.searchSuggestions.isEmpty {
+                            searchSuggestionsDropdown(width: screenW)
                         }
-                        .zIndex(40)
                     }
+                    .zIndex(40)
+                }
 
-                    // 3. SINGLE PERSISTENT NATIVE AVPlayerLayer (Inline, Panoramic Fullscreen, or Floating Mini)
-                    if model.nativePlayer.isVisible && (!model.isShortsRoute || isExpanded) {
-                        VStack(spacing: 0) {
-                            if isMini { Spacer(minLength: 0) }
+                // 3. SINGLE PERSISTENT NATIVE AVPlayerLayer (Inline, Fullscreen Landscape, or Mini)
+                if model.nativePlayer.isVisible && (!model.isShortsRoute || isExpanded) {
+                    VStack(spacing: 0) {
+                        if isExpanded && !isFullscreen {
+                            Color.clear.frame(height: safeTop)
+                        }
+                        if isMini { Spacer(minLength: 0) }
 
-                            ZStack {
-                                if isMini {
-                                    miniPlayerShell(width: miniWidth, height: miniHeight)
-                                }
+                        ZStack {
+                            if isMini {
+                                miniPlayerBackground(width: miniWidth, height: miniHeight)
+                            }
 
-                                // Persistent clipped AVPlayerLayer (shrinks to 160x90 anchor right before PiP start!)
-                                NativeAVPlayerView(
-                                    controller: model.nativePlayer,
-                                    autoPiP: model.autoPiPEnabled
-                                )
-                                .frame(width: activeLayerW, height: activeLayerH)
-                                .clipShape(RoundedRectangle(cornerRadius: isMini ? 10 : 0, style: .continuous))
-                                .offset(x: isMini ? -(miniWidth / 2) + 44 : 0)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
+                            // Layer 1: Persistent clipped AVPlayerLayer
+                            NativeAVPlayerView(
+                                controller: model.nativePlayer,
+                                autoPiP: model.autoPiPEnabled
+                            )
+                            .frame(width: activeLayerW, height: activeLayerH)
+                            .clipShape(RoundedRectangle(cornerRadius: isMini ? 10 : 0, style: .continuous))
+                            .offset(x: isMini ? -(miniWidth / 2) + 44 : 0)
+
+                            // Layer 2: FullscreenGestureOverlay — ALWAYS active (even when HUD is hidden!)
+                            // Handles tap, double-tap ±10s, swipe-down exit fullscreen/minimize, swipe-up fullscreen, left-edge swipe back
+                            FullscreenGestureOverlay(
+                                isEnabled: !isScrubbing,
+                                onSingleTap: {
                                     if isMini {
                                         triggerLightHaptic()
                                         model.nativePlayer.expandFromMini()
                                     } else {
-                                        if controlsVisible {
-                                            withAnimation(.easeOut(duration: 0.2)) { controlsVisible = false }
+                                        toggleControlsVisibility()
+                                    }
+                                },
+                                onDoubleTapLeft: {
+                                    guard isExpanded else { return }
+                                    triggerLightHaptic()
+                                    model.nativePlayer.seekBy(-10)
+                                    triggerSeekRipple("-10s")
+                                },
+                                onDoubleTapRight: {
+                                    guard isExpanded else { return }
+                                    triggerLightHaptic()
+                                    model.nativePlayer.seekBy(10)
+                                    triggerSeekRipple("+10s")
+                                },
+                                onPanChanged: { t, isEdge in
+                                    let dx = t.x
+                                    let dy = t.y
+                                    if isFullscreen {
+                                        if isEdge && dx > 0 {
+                                            expandedDragX = min(dx * 0.65, 160)
+                                        } else if dy > 0 && abs(dy) > abs(dx) * 0.7 {
+                                            expandedDragY = min(dy * 0.75, 180)
+                                        }
+                                    } else if isExpanded {
+                                        if isEdge && dx > 0 {
+                                            expandedDragX = min(dx * 0.6, 140)
+                                        } else if abs(dy) > abs(dx) * 0.7 {
+                                            expandedDragY = dy > 0 ? min(dy * 0.72, 160) : max(dy * 0.45, -56)
+                                        }
+                                    } else if isMini {
+                                        if abs(dy) > abs(dx) {
+                                            miniDragY = dy > 0 ? min(dy, 115) : max(dy * 0.45, -42)
+                                        }
+                                    }
+                                },
+                                onPanEnded: { t, v, isEdge in
+                                    let dx = t.x
+                                    let dy = t.y
+                                    let vx = v.x
+                                    let vy = v.y
+
+                                    if isFullscreen {
+                                        let exitDown = (dy > 60 || vy > 500) && abs(dy) > abs(dx) * 0.7
+                                        let exitEdge = isEdge && (dx > 55 || vx > 450)
+                                        withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
+                                            expandedDragY = 0
+                                            expandedDragX = 0
+                                        }
+                                        if exitDown || exitEdge {
+                                            triggerLightHaptic()
+                                            model.nativePlayer.setFullscreen(false)
+                                        }
+                                    } else if isExpanded {
+                                        let swipeDownMin = (dy > 56 || vy > 480) && abs(dy) > abs(dx) * 0.7
+                                        let swipeUpFS = (dy < -44 || vy < -420) && abs(dy) > abs(dx) * 0.7
+                                        let edgeBack = isEdge && (dx > 52 || vx > 420)
+
+                                        withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
+                                            expandedDragY = 0
+                                            expandedDragX = 0
+                                        }
+                                        if swipeDownMin {
+                                            triggerLightHaptic()
+                                            model.minimizeToHome()
+                                        } else if swipeUpFS {
+                                            triggerLightHaptic()
+                                            model.nativePlayer.setFullscreen(true)
+                                        } else if edgeBack {
+                                            triggerLightHaptic()
+                                            model.goBack()
+                                        }
+                                    } else if isMini {
+                                        if (dy > 42 || vy > 420) && abs(dy) > abs(dx) {
+                                            triggerLightHaptic()
+                                            withAnimation(.easeOut(duration: 0.16)) { miniDragY = 120 }
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                                miniDragY = 0
+                                                model.nativePlayer.close()
+                                            }
+                                        } else if (dy < -32 || vy < -360) && abs(dy) > abs(dx) {
+                                            triggerLightHaptic()
+                                            withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
+                                                miniDragY = 0
+                                            }
+                                            model.nativePlayer.expandFromMini()
                                         } else {
-                                            showControlsTemporarily()
-                                        }
-                                    }
-                                }
-
-                                // Expanded / Fullscreen custom Apple Liquid Glass player controls
-                                if isExpanded {
-                                    expandedPlayerOverlay(
-                                        width: playerWidth,
-                                        height: fullPlayerHeight,
-                                        safeInsets: geo.safeAreaInsets,
-                                        isCompact: isCompactWidth,
-                                        isFullscreen: isFullscreen
-                                    )
-                                }
-
-                                // Loading / Buffering spinner
-                                if isExpanded && (model.nativePlayer.isLoading || model.nativePlayer.isBuffering) {
-                                    ZStack {
-                                        if model.nativePlayer.isLoading { Color.black.opacity(0.68) }
-                                        ProgressView().tint(coralStart).scaleEffect(1.15)
-                                    }
-                                    .frame(width: playerWidth, height: fullPlayerHeight)
-                                    .allowsHitTesting(false)
-                                }
-
-                                // Native UIKit UIPanGestureRecognizer (60/120 FPS finger-tracking gestures)
-                                PlayerPanGestureView(
-                                    isEnabled: !isScrubbing,
-                                    onChanged: { t, _ in
-                                        let dx = t.x
-                                        let dy = t.y
-                                        if isFullscreen {
-                                            // Swipe DOWN in Landscape Fullscreen follows finger live
-                                            if dy > 0 && abs(dy) > abs(dx) {
-                                                expandedDragY = min(dy * 0.72, 160)
-                                            }
-                                        } else if isExpanded {
-                                            // Swipe DOWN minimizes; Swipe UP previews Landscape Fullscreen
-                                            if abs(dy) > abs(dx) {
-                                                expandedDragY = dy > 0 ? min(dy * 0.70, 150) : max(dy * 0.45, -52)
-                                            }
-                                        } else if isMini {
-                                            if abs(dy) > abs(dx) {
-                                                miniDragY = dy > 0 ? min(dy, 115) : max(dy * 0.45, -42)
-                                            }
-                                        }
-                                    },
-                                    onEnded: { t, v, start in
-                                        let dx = t.x
-                                        let dy = t.y
-                                        let vy = v.y
-                                        let vx = v.x
-
-                                        if isFullscreen {
-                                            let exitFS = (dy > 62 || vy > 520) && abs(dy) > abs(dx)
-                                            withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                                                expandedDragY = 0
-                                            }
-                                            if exitFS {
-                                                triggerLightHaptic()
-                                                model.nativePlayer.setFullscreen(false)
-                                            }
-                                        } else if isExpanded {
-                                            let swipeDownMin = (dy > 56 || vy > 480) && abs(dy) > abs(dx)
-                                            let swipeUpFS = (dy < -44 || vy < -420) && abs(dy) > abs(dx)
-                                            let edgeSwipeBack = start.x < 36 && (dx > 52 || vx > 420) && abs(dx) > abs(dy)
-
-                                            withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                                                expandedDragY = 0
-                                            }
-                                            if swipeDownMin {
-                                                triggerLightHaptic()
-                                                model.minimizeToHome()
-                                            } else if swipeUpFS {
-                                                triggerLightHaptic()
-                                                model.nativePlayer.setFullscreen(true)
-                                            } else if edgeSwipeBack {
-                                                triggerLightHaptic()
-                                                model.goBack()
-                                            }
-                                        } else if isMini {
-                                            if (dy > 42 || vy > 420) && abs(dy) > abs(dx) {
-                                                triggerLightHaptic()
-                                                withAnimation(.easeOut(duration: 0.16)) { miniDragY = 120 }
-                                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                                                    miniDragY = 0
-                                                    model.nativePlayer.close()
-                                                }
-                                            } else if (dy < -32 || vy < -360) && abs(dy) > abs(dx) {
-                                                triggerLightHaptic()
-                                                withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                                                    miniDragY = 0
-                                                }
-                                                model.nativePlayer.expandFromMini()
-                                            } else {
-                                                withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.85)) {
-                                                    miniDragY = 0
-                                                }
+                                            withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.85)) {
+                                                miniDragY = 0
                                             }
                                         }
                                     }
+                                }
+                            )
+                            .frame(width: isMini ? miniWidth : playerWidth, height: isMini ? miniHeight : fullPlayerHeight)
+
+                            // Layer 3a: Mini-player interactive Play/Pause & Close buttons strictly ABOVE gesture layer
+                            if isMini {
+                                miniPlayerControls(width: miniWidth, height: miniHeight)
+                            }
+
+                            // Layer 3b: Seek ripple + HUD buttons (only buttons/slider capture hits; empty space passes through!)
+                            if isExpanded {
+                                expandedPlayerHUD(
+                                    width: playerWidth,
+                                    height: fullPlayerHeight,
+                                    sideSafe: max(safeLeading, safeTrailing),
+                                    bottomSafe: safeBottom,
+                                    isCompact: isCompactWidth,
+                                    isFullscreen: isFullscreen
                                 )
                             }
-                            .frame(
-                                width: isMini ? miniWidth : playerWidth,
-                                height: isMini ? miniHeight : fullPlayerHeight
-                            )
-                            .background(isExpanded ? Color.black : Color.clear)
-                            .clipped()
-                            .offset(y: isExpanded ? expandedDragY : miniDragY)
-                            .scaleEffect(
-                                isExpanded
-                                    ? (expandedDragY > 0
-                                        ? max(0.88, 1.0 - (expandedDragY / 1100.0))
-                                        : min(1.03, 1.0 + (abs(expandedDragY) / 1400.0)))
-                                    : 1.0
-                            )
-                            .opacity(isMini ? max(0.2, 1.0 - (max(0, miniDragY) / 110.0)) : 1.0)
-                            .padding(.bottom, isMini ? (dockHeight + dockBottomPad + 12) : 0)
 
-                            if isExpanded && !isFullscreen { Spacer(minLength: 0) }
+                            // Loading / Buffering spinner
+                            if isExpanded && (model.nativePlayer.isLoading || model.nativePlayer.isBuffering) {
+                                ZStack {
+                                    if model.nativePlayer.isLoading { Color.black.opacity(0.68) }
+                                    ProgressView().tint(coralStart).scaleEffect(1.15)
+                                }
+                                .frame(width: playerWidth, height: fullPlayerHeight)
+                                .allowsHitTesting(false)
+                            }
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .ignoresSafeArea(isFullscreen ? .all : [])
-                        .zIndex(isFullscreen ? 90 : 50)
-                    }
+                        .frame(
+                            width: isMini ? miniWidth : playerWidth,
+                            height: isMini ? miniHeight : fullPlayerHeight
+                        )
+                        .background(isExpanded ? Color.black : Color.clear)
+                        .clipped()
+                        .offset(
+                            x: isExpanded ? expandedDragX : 0,
+                            y: isExpanded ? expandedDragY : miniDragY
+                        )
+                        .scaleEffect(
+                            isExpanded
+                                ? (max(expandedDragY, expandedDragX) > 0
+                                    ? max(0.86, 1.0 - (max(expandedDragY, expandedDragX) / 1000.0))
+                                    : min(1.03, 1.0 + (abs(expandedDragY) / 1400.0)))
+                                : 1.0
+                        )
+                        .opacity(isMini ? max(0.2, 1.0 - (max(0, miniDragY) / 110.0)) : 1.0)
+                        .padding(.bottom, isMini ? (dockHeight + dockBottomPad + 12) : 0)
 
-                    // 4. Native Apple Liquid Glass Floating Bottom Dock
-                    if showDock {
-                        VStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            liquidGlassDock(
-                                width: geo.size.width - (isCompactWidth ? 24 : 32),
-                                height: dockHeight,
-                                isCompact: isCompactWidth
-                            )
-                            .padding(.bottom, dockBottomPad)
-                        }
-                        .ignoresSafeArea(edges: [.bottom])
-                        .zIndex(45)
+                        if isExpanded && !isFullscreen { Spacer(minLength: 0) }
                     }
+                    .zIndex(isFullscreen ? 90 : 50)
+                }
 
-                    // 5. Subtle Liquid Glass Toast
-                    if let toast = model.toastMessage {
-                        Text(toast)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-                            .padding(.top, showTopBar ? topBarHeight + 8 : 10)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                            .zIndex(95)
+                // 4. Native Apple Liquid Glass Floating Bottom Dock
+                if showDock {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        liquidGlassDock(
+                            width: screenW - (isCompactWidth ? 24 : 32),
+                            height: dockHeight,
+                            isCompact: isCompactWidth
+                        )
+                        .padding(.bottom, dockBottomPad)
                     }
+                    .zIndex(45)
                 }
-                .onAppear {
-                    model.syncLayoutMetrics(safeBottom: geo.safeAreaInsets.bottom, dockInset: totalBottomDockInset)
-                }
-                .onChange(of: totalBottomDockInset) { newVal in
-                    model.syncLayoutMetrics(safeBottom: geo.safeAreaInsets.bottom, dockInset: newVal)
-                }
-                .onChange(of: geo.size) { _ in
-                    model.syncLayoutMetrics(safeBottom: geo.safeAreaInsets.bottom, dockInset: totalBottomDockInset)
-                }
-                .onChange(of: model.nativePlayer.isPlaying) { playing in
-                    if playing { scheduleControlsAutoHide() }
-                }
-                .onChange(of: model.nativePlayer.currentVideoId) { _ in
-                    showControlsTemporarily()
+
+                // 5. Subtle Liquid Glass Toast
+                if let toast = model.toastMessage {
+                    Text(toast)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+                        .padding(.top, isFullscreen ? 18 : (safeTop + (showTopBar ? topBarHeight + 8 : 10)))
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .zIndex(95)
                 }
             }
+            .onAppear {
+                model.syncLayoutMetrics(safeBottom: safeBottom, dockInset: totalBottomDockInset)
+            }
+            .onChange(of: totalBottomDockInset) { newVal in
+                model.syncLayoutMetrics(safeBottom: safeBottom, dockInset: newVal)
+            }
+            .onChange(of: geo.size) { _ in
+                model.syncLayoutMetrics(safeBottom: safeBottom, dockInset: totalBottomDockInset)
+            }
+            .onChange(of: model.nativePlayer.isPlaying) { playing in
+                if playing { scheduleControlsAutoHide() }
+            }
+            .onChange(of: model.nativePlayer.currentVideoId) { _ in
+                showControlsTemporarily()
+            }
         }
+        .ignoresSafeArea()
         .statusBarHidden(model.nativePlayer.isFullscreen)
         .sheet(isPresented: $model.showSettingsSheet) {
             SettingsSheet(model: model)
@@ -338,9 +376,7 @@ struct ContentView: View {
                         .foregroundColor(.white)
                         .submitLabel(.search)
                         .focused($searchFieldFocused)
-                        .onChange(of: model.searchQuery) { q in
-                            model.updateSearchSuggestions(for: q)
-                        }
+                        .onChange(of: model.searchQuery) { q in model.updateSearchSuggestions(for: q) }
                         .onSubmit {
                             triggerLightHaptic()
                             model.submitSearch(model.searchQuery)
@@ -407,12 +443,8 @@ struct ContentView: View {
 
                 Button {
                     triggerLightHaptic()
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                        model.isSearchActive = true
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                        searchFieldFocused = true
-                    }
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) { model.isSearchActive = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { searchFieldFocused = true }
                 } label: {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 15, weight: .semibold))
@@ -493,54 +525,22 @@ struct ContentView: View {
         .padding(.top, 6)
     }
 
-    // MARK: - Expanded / Landscape Fullscreen Liquid Glass Player Controls
+    // MARK: - Expanded / Fullscreen HUD (Non-blocking gradient, crisp interactive buttons)
 
     @ViewBuilder
-    private func expandedPlayerOverlay(
+    private func expandedPlayerHUD(
         width: CGFloat,
         height: CGFloat,
-        safeInsets: EdgeInsets,
+        sideSafe: CGFloat,
+        bottomSafe: CGFloat,
         isCompact: Bool,
         isFullscreen: Bool
     ) -> some View {
-        let sidePad: CGFloat = isFullscreen ? max(max(safeInsets.leading, safeInsets.trailing), 24) : 10
+        let sidePad: CGFloat = isFullscreen ? max(sideSafe, 24) : 10
         let topPad: CGFloat = isFullscreen ? 18 : 10
-        let bottomPad: CGFloat = isFullscreen ? max(safeInsets.bottom, 18) : 8
+        let bottomPad: CGFloat = isFullscreen ? max(bottomSafe, 18) : 8
 
         ZStack {
-            // Double-tap left/right seek zones (-10s / +10s)
-            HStack(spacing: 0) {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        triggerLightHaptic()
-                        model.nativePlayer.seekBy(-10)
-                        triggerSeekRipple("-10s")
-                    }
-                    .onTapGesture {
-                        if controlsVisible {
-                            withAnimation(.easeOut(duration: 0.2)) { controlsVisible = false }
-                        } else {
-                            showControlsTemporarily()
-                        }
-                    }
-
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        triggerLightHaptic()
-                        model.nativePlayer.seekBy(10)
-                        triggerSeekRipple("+10s")
-                    }
-                    .onTapGesture {
-                        if controlsVisible {
-                            withAnimation(.easeOut(duration: 0.2)) { controlsVisible = false }
-                        } else {
-                            showControlsTemporarily()
-                        }
-                    }
-            }
-
             if let ripple = seekRippleText {
                 Text(ripple)
                     .font(.system(size: 16, weight: .bold, design: .rounded))
@@ -549,10 +549,19 @@ struct ContentView: View {
                     .padding(.vertical, 9)
                     .background(.ultraThinMaterial, in: Capsule())
                     .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
+                    .allowsHitTesting(false)
                     .transition(.scale.combined(with: .opacity))
             }
 
             if controlsVisible {
+                // Non-blocking scrim so gestures pass right through empty areas
+                LinearGradient(
+                    colors: [Color.black.opacity(0.55), Color.black.opacity(0.12), Color.black.opacity(0.62)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+
                 VStack(spacing: 0) {
                     // Top Controls Row
                     HStack(spacing: 8) {
@@ -564,7 +573,7 @@ struct ContentView: View {
                                 model.minimizeToHome()
                             }
                         } label: {
-                            Image(systemName: isFullscreen ? "chevron.down" : "chevron.down")
+                            Image(systemName: "chevron.down")
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 32, height: 32)
@@ -593,6 +602,7 @@ struct ContentView: View {
                                 .foregroundColor(.white.opacity(0.92))
                                 .lineLimit(1)
                                 .padding(.leading, 4)
+                                .allowsHitTesting(false)
                         }
 
                         Spacer()
@@ -749,23 +759,16 @@ struct ContentView: View {
                     .padding(.horizontal, sidePad)
                     .padding(.bottom, bottomPad)
                 }
-                .background(
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.55), Color.black.opacity(0.14), Color.black.opacity(0.62)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
                 .transition(.opacity)
             }
         }
         .frame(width: width, height: height)
     }
 
-    // MARK: - Redesigned Floating Liquid Glass Mini-Player
+    // MARK: - Redesigned Floating Liquid Glass Mini-Player (Split Background + Interactive Controls)
 
     @ViewBuilder
-    private func miniPlayerShell(width: CGFloat, height: CGFloat) -> some View {
+    private func miniPlayerBackground(width: CGFloat, height: CGFloat) -> some View {
         let progress: CGFloat = model.nativePlayer.duration > 0
             ? CGFloat(min(1, max(0, model.nativePlayer.currentTime / model.nativePlayer.duration)))
             : 0
@@ -790,32 +793,8 @@ struct ContentView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    triggerLightHaptic()
-                    model.nativePlayer.expandFromMini()
-                }
 
-                Button {
-                    triggerLightHaptic()
-                    model.nativePlayer.togglePlayPause()
-                } label: {
-                    Image(systemName: model.nativePlayer.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 32, height: 32)
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }
-
-                Button {
-                    triggerLightHaptic()
-                    model.nativePlayer.close()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(.white.opacity(0.78))
-                        .frame(width: 28, height: 28)
-                }
+                Color.clear.frame(width: 70, height: 32)
             }
             .padding(.horizontal, 10)
             .frame(width: width, height: height)
@@ -840,6 +819,37 @@ struct ContentView: View {
                 )
         )
         .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func miniPlayerControls(width: CGFloat, height: CGFloat) -> some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+
+            Button {
+                triggerLightHaptic()
+                model.nativePlayer.togglePlayPause()
+            } label: {
+                Image(systemName: model.nativePlayer.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 32, height: 32)
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+
+            Button {
+                triggerLightHaptic()
+                model.nativePlayer.close()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(.white.opacity(0.78))
+                    .frame(width: 28, height: 28)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: width, height: height)
     }
 
     // MARK: - Native Apple Liquid Glass Floating Navigation Dock
@@ -1020,7 +1030,7 @@ struct SettingsSheet: View {
                         Label("Limpiar caché (mantiene tu cuenta)", systemImage: "trash")
                     }
                 } footer: {
-                    Text("Lumen iOS v2.1 • Motor HD fMP4 HLS & Liquid Glass")
+                    Text("Lumen iOS v2.2 • PlayerStateCoordinator & Fullscreen Gestures")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 6)
                 }
