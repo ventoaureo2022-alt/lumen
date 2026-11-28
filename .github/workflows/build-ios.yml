@@ -1,0 +1,188 @@
+name: Build Lumen iOS (.ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate native 1024x1024 Lumen AppIcon & Asset Catalog
+        run: |
+          mkdir -p ios/Lumen/Assets.xcassets/AppIcon.appiconset
+          mkdir -p ios/Lumen/Assets.xcassets/LaunchBackground.colorset
+
+          cat << 'EOF' > ios/Lumen/Assets.xcassets/Contents.json
+          { "info": { "author": "xcode", "version": 1 } }
+          EOF
+
+          cat << 'EOF' > ios/Lumen/Assets.xcassets/LaunchBackground.colorset/Contents.json
+          {
+            "colors": [{
+              "color": {
+                "color-space": "srgb",
+                "components": { "alpha": "1.000", "red": "0.031", "green": "0.035", "blue": "0.055" }
+              },
+              "idiom": "universal"
+            }],
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+
+          cat << 'EOF' > ios/Lumen/Assets.xcassets/AppIcon.appiconset/Contents.json
+          {
+            "images": [{
+              "filename": "AppIcon.png",
+              "idiom": "universal",
+              "platform": "ios",
+              "size": "1024x1024"
+            }],
+            "info": { "author": "xcode", "version": 1 }
+          }
+          EOF
+
+          cat << 'SWIFT' > /tmp/make_icon.swift
+          import Foundation
+          import CoreGraphics
+          import ImageIO
+          import UniformTypeIdentifiers
+
+          let size = 1024
+          let cs = CGColorSpaceCreateDeviceRGB()
+          let ctx = CGContext(
+              data: nil, width: size, height: size,
+              bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+          )!
+
+          // Deep obsidian background gradient
+          let bgColors = [
+              CGColor(red: 0.16, green: 0.07, blue: 0.10, alpha: 1.0),
+              CGColor(red: 0.04, green: 0.045, blue: 0.07, alpha: 1.0)
+          ] as CFArray
+          let bgGrad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0])!
+          ctx.drawRadialGradient(
+              bgGrad,
+              startCenter: CGPoint(x: 512, y: 660), startRadius: 40,
+              endCenter: CGPoint(x: 512, y: 512), endRadius: 720,
+              options: [.drawsAfterEndLocation]
+          )
+
+          // Warm coral prism glow
+          ctx.setFillColor(CGColor(red: 1.0, green: 0.24, blue: 0.35, alpha: 0.16))
+          ctx.fillEllipse(in: CGRect(x: 162, y: 162, width: 700, height: 700))
+
+          // Outer geometric Lumen Prism (CoreGraphics y=0 is bottom)
+          let outer = CGMutablePath()
+          outer.move(to: CGPoint(x: 512, y: 840))
+          outer.addLine(to: CGPoint(x: 800, y: 270))
+          outer.addLine(to: CGPoint(x: 224, y: 270))
+          outer.closeSubpath()
+
+          ctx.saveGState()
+          ctx.addPath(outer)
+          ctx.setFillColor(CGColor(red: 1.0, green: 0.37, blue: 0.29, alpha: 0.18))
+          ctx.fillPath()
+          ctx.restoreGState()
+
+          // Inner luminous coral triangle
+          let inner = CGMutablePath()
+          inner.move(to: CGPoint(x: 512, y: 690))
+          inner.addLine(to: CGPoint(x: 650, y: 390))
+          inner.addLine(to: CGPoint(x: 374, y: 390))
+          inner.closeSubpath()
+
+          ctx.saveGState()
+          ctx.addPath(inner)
+          ctx.clip()
+          let coralGrad = CGGradient(
+              colorsSpace: cs,
+              colors: [
+                  CGColor(red: 1.0, green: 0.42, blue: 0.29, alpha: 1.0),
+                  CGColor(red: 0.96, green: 0.14, blue: 0.40, alpha: 1.0)
+              ] as CFArray,
+              locations: [0.0, 1.0]
+          )!
+          ctx.drawLinearGradient(coralGrad, start: CGPoint(x: 374, y: 690), end: CGPoint(x: 650, y: 390), options: [])
+          ctx.restoreGState()
+
+          // Crisp prism stroke + internal facet lines
+          ctx.setStrokeColor(CGColor(red: 1.0, green: 0.35, blue: 0.36, alpha: 0.95))
+          ctx.setLineWidth(30)
+          ctx.setLineJoin(.round)
+          ctx.addPath(outer)
+          ctx.strokePath()
+
+          ctx.setLineWidth(16)
+          ctx.setStrokeColor(CGColor(red: 1.0, green: 0.48, blue: 0.40, alpha: 0.72))
+          ctx.move(to: CGPoint(x: 512, y: 840))
+          ctx.addLine(to: CGPoint(x: 512, y: 270))
+          ctx.move(to: CGPoint(x: 512, y: 500))
+          ctx.addLine(to: CGPoint(x: 800, y: 270))
+          ctx.move(to: CGPoint(x: 512, y: 500))
+          ctx.addLine(to: CGPoint(x: 224, y: 270))
+          ctx.strokePath()
+
+          let img = ctx.makeImage()!
+          let url = URL(fileURLWithPath: "ios/Lumen/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+          let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+          CGImageDestinationAddImage(dest, img, nil)
+          CGImageDestinationFinalize(dest)
+          SWIFT
+          swift /tmp/make_icon.swift
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned Lumen.app for iPhone (arm64)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project Lumen.xcodeproj \
+            -scheme Lumen \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Package Lumen.ipa
+        run: |
+          mkdir -p dist/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Lumen.app dist/Payload/
+          cd dist
+          zip -r -y ../Lumen.ipa Payload
+          ls -lh ../Lumen.ipa
+
+      - name: Upload Lumen.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lumen-iOS-IPA
+          path: Lumen.ipa
+
+      - name: Publish Lumen.ipa to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v1.0-ios --yes || true
+          gh release create v1.0-ios Lumen.ipa \
+            --title "Lumen iOS v1.0" \
+            --notes "App nativa de iOS sin anuncios con inicio de sesión normal en YouTube, PiP, audio con pantalla bloqueada, Shorts y SponsorBlock. Instalar con Sideloadly o SideStore."
