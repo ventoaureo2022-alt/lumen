@@ -406,34 +406,41 @@ function extractChapters(info, description, totalDuration) {
 // ============================================================================
 const INFLIGHT_STREAMS = new Map();
 
-async function getVideoStreams(videoId) {
-  const cacheKey = `streams:${videoId}`;
+async function getVideoStreams(videoId, ytOverride = null, sessionKey = 'anon') {
+  const cacheKey = `streams:${sessionKey}:${videoId}`;
   const cached = cacheGet(cacheKey);
   if (cached) return cached;
 
-  if (INFLIGHT_STREAMS.has(videoId)) {
-    return INFLIGHT_STREAMS.get(videoId);
+  const inflightKey = `${sessionKey}:${videoId}`;
+  if (INFLIGHT_STREAMS.has(inflightKey)) {
+    return INFLIGHT_STREAMS.get(inflightKey);
   }
 
   const promise = (async () => {
-    const yt = await getAnonYT();
-    const [iosRes, androidRes] = await Promise.allSettled([
-      yt.getBasicInfo(videoId, { client: 'IOS' }),
-      yt.getBasicInfo(videoId, { client: 'ANDROID' })
-    ]);
+    const yt = ytOverride || await getAnonYT();
+    const isAuthed = Boolean(ytOverride && sessionKey !== 'anon');
 
-    const iosInfo = iosRes.status === 'fulfilled' ? iosRes.value : null;
-    const androidInfo = androidRes.status === 'fulfilled' ? androidRes.value : null;
+    // When signed in on a cloud server, TV + IOS + ANDROID with OAuth bypass anonymous datacenter bot checks!
+    const clientList = isAuthed
+      ? ['IOS', 'ANDROID', 'TV', 'ANDROID_VR']
+      : ['IOS', 'ANDROID', 'ANDROID_VR'];
 
-    const hlsUrl = iosInfo?.streaming_data?.hls_manifest_url || androidInfo?.streaming_data?.hls_manifest_url || null;
-    const progCandidates = [
-      ...(androidInfo?.streaming_data?.formats || []),
-      ...(iosInfo?.streaming_data?.formats || [])
-    ];
-    const adaptCandidates = [
-      ...(androidInfo?.streaming_data?.adaptive_formats || []),
-      ...(iosInfo?.streaming_data?.adaptive_formats || [])
-    ];
+    const settled = await Promise.allSettled(
+      clientList.map((client) => yt.getBasicInfo(videoId, { client }))
+    );
+
+    const infos = settled
+      .filter((r) => r.status === 'fulfilled' && r.value)
+      .map((r) => r.value);
+
+    const hlsUrl = infos.find((i) => i.streaming_data?.hls_manifest_url)?.streaming_data?.hls_manifest_url || null;
+
+    const progCandidates = [];
+    const adaptCandidates = [];
+    for (const inf of infos) {
+      if (inf.streaming_data?.formats) progCandidates.push(...inf.streaming_data.formats);
+      if (inf.streaming_data?.adaptive_formats) adaptCandidates.push(...inf.streaming_data.adaptive_formats);
+    }
 
     let progressive = null;
     for (const f of progCandidates) {
@@ -487,7 +494,8 @@ async function getVideoStreams(videoId) {
       }
     }
 
-    const captions = (androidInfo?.captions?.caption_tracks || iosInfo?.captions?.caption_tracks || [])
+    const captionsRaw = infos.find((i) => i.captions?.caption_tracks?.length)?.captions?.caption_tracks || [];
+    const captions = captionsRaw
       .slice(0, 10)
       .map((c) => ({
         lang: c.language_code,
@@ -516,6 +524,7 @@ async function getVideoStreams(videoId) {
       }
     }
 
+    const anyBasic = infos.find((i) => i.basic_info?.title)?.basic_info || {};
     const result = {
       hlsUrl,
       cachedMasterM3u8,
@@ -523,17 +532,26 @@ async function getVideoStreams(videoId) {
       progressive,
       audio,
       captions,
-      isLive: Boolean(iosInfo?.basic_info?.is_live || androidInfo?.basic_info?.is_live)
+      basicFallback: {
+        title: anyBasic.title || '',
+        author: anyBasic.author || '',
+        channelId: anyBasic.channel_id || '',
+        duration: anyBasic.duration || 0,
+        views: anyBasic.view_count || 0
+      },
+      isLive: Boolean(infos.some((i) => i.basic_info?.is_live))
     };
-    cacheSet(cacheKey, result, 25 * 60 * 1000);
+    // Only cache long-term if we actually obtained at least one playable stream
+    const hasAnyStream = Boolean(result.hasHls || result.progressive || result.audio);
+    cacheSet(cacheKey, result, hasAnyStream ? 25 * 60 * 1000 : 15 * 1000);
     return result;
   })();
 
-  INFLIGHT_STREAMS.set(videoId, promise);
+  INFLIGHT_STREAMS.set(inflightKey, promise);
   try {
     return await promise;
   } finally {
-    INFLIGHT_STREAMS.delete(videoId);
+    INFLIGHT_STREAMS.delete(inflightKey);
   }
 }
 
@@ -852,8 +870,9 @@ app.get('/api/shorts', async (req, res) => {
       .map((v) => ({ ...v, isShort: true }));
 
     // Warm streams for the first 2 Shorts in background so playback is instant!
+    const sk = ctx.signedIn ? ctx.sessionId : 'anon';
     for (const s of shorts.slice(0, 2)) {
-      getVideoStreams(s.id).catch(() => {});
+      getVideoStreams(s.id, ctx.signedIn ? ctx.yt : null, sk).catch(() => {});
     }
 
     const payload = { shorts, nextPage: page + 1 };
@@ -1035,11 +1054,13 @@ app.get('/api/search', async (req, res) => {
 // ============================================================================
 // VIDEO DETAILS, CHAPTERS, COMMENTS, PREFETCH & AUTH INTERACTIONS
 // ============================================================================
-app.post('/api/prefetch', (req, res) => {
+app.post('/api/prefetch', async (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids.slice(0, 4) : [];
+  const ctx = await getRequestYT(req).catch(() => ({ yt: null, signedIn: false, sessionId: null }));
+  const sk = ctx.signedIn ? ctx.sessionId : 'anon';
   for (const id of ids) {
     if (/^[a-zA-Z0-9_-]{11}$/.test(id)) {
-      getVideoStreams(id).catch(() => {});
+      getVideoStreams(id, ctx.signedIn ? ctx.yt : null, sk).catch(() => {});
     }
   }
   res.json({ ok: true });
@@ -1053,9 +1074,10 @@ app.get('/api/video/:id', async (req, res) => {
     }
 
     const ctx = await getRequestYT(req);
+    const sk = ctx.signedIn ? ctx.sessionId : 'anon';
     const [infoRes, streamsRes, sponsorRes, dislikeRes] = await Promise.allSettled([
       ctx.yt.getInfo(videoId),
-      getVideoStreams(videoId),
+      getVideoStreams(videoId, ctx.signedIn ? ctx.yt : null, sk),
       getSponsorSegments(videoId),
       getDislikeCount(videoId)
     ]);
@@ -1066,10 +1088,16 @@ app.get('/api/video/:id', async (req, res) => {
     const basic = info.basic_info || {};
     const streams = streamsRes.status === 'fulfilled'
       ? streamsRes.value
-      : { hasHls: false, progressive: null, audio: null, captions: [] };
+      : { hasHls: false, progressive: null, audio: null, captions: [], basicFallback: {} };
+    const fb = streams.basicFallback || {};
     const sponsorSegments = sponsorRes.status === 'fulfilled' ? sponsorRes.value : [];
     const dislikes = dislikeRes.status === 'fulfilled' ? dislikeRes.value : null;
 
+    const title = basic.title || textOf(info.primary_info?.title) || fb.title || 'Vídeo de YouTube';
+    const author = basic.author || info.secondary_info?.owner?.author?.name || fb.author || '';
+    const channelId = basic.channel_id || info.secondary_info?.owner?.author?.id || fb.channelId || '';
+    const duration = basic.duration || fb.duration || 0;
+    const viewsNum = basic.view_count || fb.views || 0;
     const description = basic.short_description || textOf(info.secondary_info?.description) || '';
     const avatar = info.secondary_info?.owner?.author?.thumbnails?.[0]?.url || '';
     const subscribers = textOf(info.secondary_info?.owner?.subscriber_count) || '';
@@ -1082,25 +1110,28 @@ app.get('/api/video/:id', async (req, res) => {
       .filter((v) => v && v.id !== videoId)
       .slice(0, 18);
 
-    const chapters = extractChapters(info, description, basic.duration);
+    const chapters = extractChapters(info, description, duration);
+    const sidParam = ctx.signedIn && ctx.sessionId ? `&sid=${encodeURIComponent(ctx.sessionId)}` : '';
+    const sidQuery = ctx.signedIn && ctx.sessionId ? `?sid=${encodeURIComponent(ctx.sessionId)}` : '';
 
     res.json({
       id: videoId,
-      title: basic.title || 'Sin título',
-      author: basic.author || info.secondary_info?.owner?.author?.name || '',
-      channelId: basic.channel_id || '',
+      title,
+      author,
+      channelId,
       avatar,
       subscribers,
-      views: basic.view_count || 0,
-      viewsText: formatCount(basic.view_count),
+      views: viewsNum,
+      viewsText: formatCount(viewsNum) || textOf(info.primary_info?.view_count?.short_view_count) || '',
       likes: basic.like_count || 0,
       likesText: formatCount(basic.like_count),
       dislikes: dislikes || 0,
       dislikesText: dislikes ? formatCount(dislikes) : '',
       isLiked,
       isSubscribed,
-      duration: basic.duration || 0,
-      durationText: formatDuration(basic.duration),
+      signedIn: ctx.signedIn,
+      duration,
+      durationText: formatDuration(duration),
       isLive: Boolean(basic.is_live || streams.isLive),
       publishDate,
       description,
@@ -1109,10 +1140,11 @@ app.get('/api/video/:id', async (req, res) => {
       sponsorSegments,
       related,
       playback: {
-        hlsUrl: streams.hasHls ? `/api/hls/${videoId}/master.m3u8` : null,
-        progressiveUrl: streams.progressive ? `/api/stream/${videoId}?mode=video` : null,
+        hlsUrl: streams.hasHls ? `/api/hls/${videoId}/master.m3u8${sidQuery}` : null,
+        progressiveUrl: streams.progressive ? `/api/stream/${videoId}?mode=video${sidParam}` : null,
         progressiveQuality: streams.progressive?.quality || null,
-        audioUrl: streams.audio ? `/api/stream/${videoId}?mode=audio` : null,
+        audioUrl: streams.audio ? `/api/stream/${videoId}?mode=audio${sidParam}` : null,
+        requiresGoogleAuth: !ctx.signedIn && !streams.hasHls && !streams.progressive && !streams.audio,
         captions: streams.captions.map((c) => ({
           lang: c.lang,
           name: c.name,
@@ -1251,7 +1283,8 @@ app.get('/api/channel/:id', async (req, res) => {
 app.get('/api/hls/:id/master.m3u8', async (req, res) => {
   try {
     const videoId = String(req.params.id || '').trim();
-    const streams = await getVideoStreams(videoId);
+    const ctx = await getRequestYT(req);
+    const streams = await getVideoStreams(videoId, ctx.signedIn ? ctx.yt : null, ctx.signedIn ? ctx.sessionId : 'anon');
     if (!streams.hlsUrl) return res.status(404).send('HLS no disponible');
 
     res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
@@ -1321,7 +1354,8 @@ app.get('/api/stream/:id', async (req, res) => {
   try {
     const videoId = String(req.params.id || '').trim();
     const mode = String(req.query.mode || 'video');
-    const streams = await getVideoStreams(videoId);
+    const ctx = await getRequestYT(req);
+    const streams = await getVideoStreams(videoId, ctx.signedIn ? ctx.yt : null, ctx.signedIn ? ctx.sessionId : 'anon');
     const chosen = mode === 'audio' ? (streams.audio || streams.progressive) : (streams.progressive || streams.audio);
     if (!chosen?.url) return res.status(404).json({ error: 'Stream no disponible' });
 
