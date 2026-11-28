@@ -191,7 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.2-ios --yes || true
-          gh release create v1.2-ios Lumen.ipa \
-            --title "Lumen iOS v1.2" \
-            --notes "Corregido el bug de XcodeGen que borraba LaunchScreen y UIBackgroundModes: ahora corre a resolución nativa completa en iPhone 18 Pro Max sin bandas negras y con PiP/audio en 2º plano nativo."
+          gh release delete v1.3-ios --yes || true
+          gh release create v1.3-ios Lumen.ipa \
+            --title "Lumen iOS v1.3" \
+            --notes "Motor nativo Apple AVPlayer con PiP 100% automático al salir de la app, mini-reproductor flotante al ir atrás sin pausar el vídeo, audio ininterrumpido en 2º plano y cero anuncios."
