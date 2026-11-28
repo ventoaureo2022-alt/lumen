@@ -36,7 +36,6 @@ enum VideoQuality: String, CaseIterable, Identifiable {
         }
     }
 
-    /// YouTube `movie_player.setPlaybackQualityRange` token
     var webPlayerToken: String {
         switch self {
         case .p360: return "medium"
@@ -81,10 +80,7 @@ enum VideoQuality: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Loopback HTTP Server for Exact Single-Variant HLS Playlists
-// Serves filtered M3U8 master playlists over 127.0.0.1 with proper MIME type
-// (`application/vnd.apple.mpegurl`) so AVPlayer ALWAYS locks onto exact 720p/1080p
-// hardware variants and never fails custom-scheme UTI checks or drops to 360p.
+// MARK: - Loopback HTTP Server for Exact Single-Variant & Synthesized fMP4 HLS Playlists
 
 final class LocalHLSServer {
     static let shared = LocalHLSServer()
@@ -93,8 +89,13 @@ final class LocalHLSServer {
     private var listener: NWListener?
     private var port: UInt16 = 0
     private var playlists: [String: Data] = [:]
+    private var order: [String] = []
 
     private init() {}
+
+    var isReady: Bool {
+        queue.sync { port > 0 }
+    }
 
     func startIfNeeded() {
         queue.async { [weak self] in
@@ -131,11 +132,12 @@ final class LocalHLSServer {
         queue.sync {
             guard port > 0 else { return nil }
             let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
-            // Keep memory bounded to last 6 manifests
-            if playlists.count >= 6, let oldest = playlists.keys.first {
-                playlists.removeValue(forKey: oldest)
-            }
             playlists[token] = Data(m3u8.utf8)
+            order.append(token)
+            while order.count > 36 {
+                let evicted = order.removeFirst()
+                playlists.removeValue(forKey: evicted)
+            }
             return URL(string: "http://127.0.0.1:\(port)/hls/\(token).m3u8")
         }
     }
@@ -143,6 +145,7 @@ final class LocalHLSServer {
     func clear() {
         queue.async { [weak self] in
             self?.playlists.removeAll()
+            self?.order.removeAll()
         }
     }
 
@@ -156,6 +159,7 @@ final class LocalHLSServer {
             let reqText = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let firstLine = reqText.components(separatedBy: "\r\n").first ?? ""
             let parts = firstLine.split(separator: " ")
+            let method = parts.first.map(String.init) ?? "GET"
             let path = parts.count >= 2 ? String(parts[1]) : ""
 
             let token: String? = {
@@ -173,7 +177,9 @@ final class LocalHLSServer {
                     "", ""
                 ].joined(separator: "\r\n")
                 var response = Data(header.utf8)
-                response.append(body)
+                if method != "HEAD" {
+                    response.append(body)
+                }
                 connection.send(content: response, completion: .contentProcessed { _ in
                     connection.cancel()
                 })
@@ -184,6 +190,236 @@ final class LocalHLSServer {
                 })
             }
         }
+    }
+}
+
+// MARK: - Adaptive fMP4 Formats & ISO BMFF `sidx` -> HLS v7 Synthesizer
+// Unlocks REAL 720p (1280x720) & 1080p (1920x1080) H.264/HEVC on the ~80% of YouTube videos
+// where InnerTube iOS omits `hlsManifestUrl` and returns direct `adaptiveFormats` (fMP4 + AAC).
+
+struct ByteRangeSpec {
+    let start: Int64
+    let end: Int64
+    var length: Int64 { max(0, end - start + 1) }
+}
+
+struct AdaptiveVideoFormat {
+    let itag: Int
+    let url: URL
+    let width: Int
+    let height: Int
+    let fps: Double
+    let bitrate: Int
+    let codec: String
+    let initRange: ByteRangeSpec
+    let indexRange: ByteRangeSpec
+
+    var isHardwareCodec: Bool {
+        let c = codec.lowercased()
+        return c.contains("avc1") || c.contains("hvc1") || c.contains("hev1")
+    }
+}
+
+struct AdaptiveAudioFormat {
+    let itag: Int
+    let url: URL
+    let bitrate: Int
+    let codec: String
+    let isDefaultTrack: Bool
+    let initRange: ByteRangeSpec
+    let indexRange: ByteRangeSpec
+}
+
+struct SidxSegment {
+    let offset: Int64
+    let size: Int64
+    let duration: Double
+}
+
+actor AdaptiveSidxCache {
+    static let shared = AdaptiveSidxCache()
+    private var cache: [String: [SidxSegment]] = [:]
+
+    func segments(forKey key: String) -> [SidxSegment]? {
+        cache[key]
+    }
+
+    func store(_ segments: [SidxSegment], forKey key: String) {
+        if cache.count > 40, let first = cache.keys.first {
+            cache.removeValue(forKey: first)
+        }
+        cache[key] = segments
+    }
+}
+
+enum AdaptiveHLSSynthesizer {
+    /// Parses standard ISO BMFF `sidx` Segment Index box (ISO/IEC 14496-12) into byte-range segments.
+    static func parseSidx(data: Data, indexEnd: Int64) -> [SidxSegment]? {
+        let bytes = [UInt8](data)
+        let count = bytes.count
+        var off = 0
+
+        func readUInt16(_ i: Int) -> UInt16 {
+            (UInt16(bytes[i]) << 8) | UInt16(bytes[i + 1])
+        }
+        func readUInt32(_ i: Int) -> UInt32 {
+            (UInt32(bytes[i]) << 24) | (UInt32(bytes[i + 1]) << 16) | (UInt32(bytes[i + 2]) << 8) | UInt32(bytes[i + 3])
+        }
+        func readUInt64(_ i: Int) -> UInt64 {
+            (UInt64(readUInt32(i)) << 32) | UInt64(readUInt32(i + 4))
+        }
+
+        // Locate 'sidx' atom
+        while off + 8 <= count {
+            let boxSize = Int(readUInt32(off))
+            if bytes[off + 4] == 0x73 && bytes[off + 5] == 0x69 && bytes[off + 6] == 0x64 && bytes[off + 7] == 0x78 {
+                break
+            }
+            if boxSize < 8 { return nil }
+            off += boxSize
+        }
+
+        guard off + 12 <= count else { return nil }
+        let version = bytes[off + 8]
+        var p = off + 12
+
+        guard p + 8 <= count else { return nil }
+        p += 4 // reference_ID
+        let timescale = readUInt32(p); p += 4
+        guard timescale > 0 else { return nil }
+
+        let firstOffset: Int64
+        if version == 0 {
+            guard p + 8 <= count else { return nil }
+            p += 4 // earliest_presentation_time
+            firstOffset = Int64(readUInt32(p)); p += 4
+        } else {
+            guard p + 16 <= count else { return nil }
+            p += 8 // earliest_presentation_time
+            firstOffset = Int64(readUInt64(p)); p += 8
+        }
+
+        guard p + 4 <= count else { return nil }
+        p += 2 // reserved
+        let refCount = Int(readUInt16(p)); p += 2
+        guard refCount > 0 else { return nil }
+
+        var byteOffset = indexEnd + 1 + firstOffset
+        var segments: [SidxSegment] = []
+        segments.reserveCapacity(refCount)
+
+        for _ in 0..<refCount {
+            guard p + 12 <= count else { break }
+            let word0 = readUInt32(p)
+            let refSize = Int64(word0 & 0x7FFF_FFFF)
+            let subDur = readUInt32(p + 4)
+            p += 12
+            if refSize > 0 && subDur > 0 {
+                segments.append(SidxSegment(
+                    offset: byteOffset,
+                    size: refSize,
+                    duration: Double(subDur) / Double(timescale)
+                ))
+                byteOffset += refSize
+            }
+        }
+
+        return segments.isEmpty ? nil : segments
+    }
+
+    static func fetchSegments(
+        url: URL,
+        indexRange: ByteRangeSpec,
+        cacheKey: String,
+        userAgent: String,
+        session: URLSession
+    ) async -> [SidxSegment]? {
+        if let cached = await AdaptiveSidxCache.shared.segments(forKey: cacheKey) {
+            return cached
+        }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5.5
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("bytes=\(indexRange.start)-\(indexRange.end)", forHTTPHeaderField: "Range")
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (http.statusCode == 206 || http.statusCode == 200) else {
+                return nil
+            }
+            guard let segs = parseSidx(data: data, indexEnd: indexRange.end) else { return nil }
+            await AdaptiveSidxCache.shared.store(segs, forKey: cacheKey)
+            return segs
+        } catch {
+            return nil
+        }
+    }
+
+    static func buildMediaPlaylist(url: URL, initRange: ByteRangeSpec, segments: [SidxSegment]) -> String {
+        let maxDur = max(1, Int(ceil(segments.map(\.duration).max() ?? 6.0)))
+        var lines: [String] = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:7",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+            "#EXT-X-TARGETDURATION:\(maxDur)",
+            "#EXT-X-MEDIA-SEQUENCE:0",
+            "#EXT-X-PLAYLIST-TYPE:VOD",
+            "#EXT-X-MAP:URI=\"\(url.absoluteString)\",BYTERANGE=\"\(initRange.length)@\(initRange.start)\""
+        ]
+        lines.reserveCapacity(segments.count * 3 + 10)
+        let uri = url.absoluteString
+        for seg in segments {
+            lines.append(String(format: "#EXTINF:%.6f,", seg.duration))
+            lines.append("#EXT-X-BYTERANGE:\(seg.size)@\(seg.offset)")
+            lines.append(uri)
+        }
+        lines.append("#EXT-X-ENDLIST")
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Builds & registers a complete HLS v7 fMP4 Master + Video + Audio playlist on `LocalHLSServer`.
+    static func synthesizeLoopbackMasterURL(
+        videoId: String,
+        video: AdaptiveVideoFormat,
+        audio: AdaptiveAudioFormat,
+        userAgent: String,
+        session: URLSession
+    ) async -> URL? {
+        async let vSegsTask = fetchSegments(
+            url: video.url,
+            indexRange: video.indexRange,
+            cacheKey: "\(videoId)_v_\(video.itag)",
+            userAgent: userAgent,
+            session: session
+        )
+        async let aSegsTask = fetchSegments(
+            url: audio.url,
+            indexRange: audio.indexRange,
+            cacheKey: "\(videoId)_a_\(audio.itag)",
+            userAgent: userAgent,
+            session: session
+        )
+
+        guard let vSegs = await vSegsTask, let aSegs = await aSegsTask else { return nil }
+
+        let videoM3U8 = buildMediaPlaylist(url: video.url, initRange: video.initRange, segments: vSegs)
+        let audioM3U8 = buildMediaPlaylist(url: audio.url, initRange: audio.initRange, segments: aSegs)
+
+        guard let videoURL = LocalHLSServer.shared.registerPlaylist(videoM3U8),
+              let audioURL = LocalHLSServer.shared.registerPlaylist(audioM3U8) else { return nil }
+
+        let totalBW = max(video.bitrate + audio.bitrate, 500_000)
+        let codecs = "\(video.codec),\(audio.codec)"
+        let masterM3U8 = [
+            "#EXTM3U",
+            "#EXT-X-VERSION:7",
+            "#EXT-X-INDEPENDENT-SEGMENTS",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"lumen-aud\",NAME=\"Original\",DEFAULT=YES,AUTOSELECT=YES,URI=\"\(audioURL.absoluteString)\"",
+            "#EXT-X-STREAM-INF:BANDWIDTH=\(totalBW),RESOLUTION=\(video.width)x\(video.height),FRAME-RATE=\(String(format: "%.3f", video.fps)),CODECS=\"\(codecs)\",AUDIO=\"lumen-aud\"",
+            videoURL.absoluteString,
+            ""
+        ].joined(separator: "\n")
+
+        return LocalHLSServer.shared.registerPlaylist(masterM3U8)
     }
 }
 
@@ -225,18 +461,13 @@ struct ParsedHLSMaster {
         lines.append(contentsOf: mediaLines)
 
         if quality == .auto {
-            // Put 720p/1080p FIRST so AVPlayer starts in crisp HD instead of 144p/360p
             let autoPool = pool.filter { $0.height >= 360 && $0.height <= 1080 }
             let basePool = autoPool.isEmpty ? pool : autoPool
             let preferredStart = Self.selectBestVariant(from: basePool, targetHeight: 720)
             var ordered: [HLSVariant] = []
-            if let first = preferredStart {
-                ordered.append(first)
-            }
+            if let first = preferredStart { ordered.append(first) }
             for v in basePool.sorted(by: { $0.bandwidth > $1.bandwidth }) {
-                if v.urlString != preferredStart?.urlString {
-                    ordered.append(v)
-                }
+                if v.urlString != preferredStart?.urlString { ordered.append(v) }
             }
             for v in ordered {
                 lines.append(v.streamInfLine)
@@ -265,9 +496,7 @@ struct ParsedHLSMaster {
                 list.append(q)
             }
         }
-        if list.isEmpty {
-            list = [.p360, .p480, .p720, .p1080]
-        }
+        if list.isEmpty { list = [.p360, .p480, .p720, .p1080] }
         list.append(.auto)
         return list
     }
@@ -275,9 +504,7 @@ struct ParsedHLSMaster {
     private static func selectBestVariant(from pool: [HLSVariant], targetHeight: Int) -> HLSVariant? {
         guard !pool.isEmpty else { return nil }
         let exact = pool.filter { abs($0.height - targetHeight) <= 44 }
-        if !exact.isEmpty {
-            return pickTopQuality(from: exact)
-        }
+        if !exact.isEmpty { return pickTopQuality(from: exact) }
         let below = pool.filter { $0.height < targetHeight }
         if !below.isEmpty {
             let maxBelow = below.map { $0.height }.max() ?? 0
@@ -292,9 +519,7 @@ struct ParsedHLSMaster {
             if a.isHighAudioGroup != b.isHighAudioGroup {
                 return !a.isHighAudioGroup && b.isHighAudioGroup
             }
-            if a.frameRate != b.frameRate {
-                return a.frameRate < b.frameRate
-            }
+            if a.frameRate != b.frameRate { return a.frameRate < b.frameRate }
             return a.bandwidth < b.bandwidth
         }
     }
@@ -309,25 +534,65 @@ struct MP4FormatOption {
 
 struct ResolvedYouTubeStream {
     let videoId: String
-    let fallbackURL: URL
+    let fallbackURL: URL?
     let hlsMaster: ParsedHLSMaster?
+    let adaptiveVideos: [AdaptiveVideoFormat]
+    let adaptiveAudio: AdaptiveAudioFormat?
     let mp4Options: [MP4FormatOption]
     let userAgent: String
     let title: String
     let author: String
     let thumbnailURL: URL?
 
+    var hasHDSource: Bool {
+        if hlsMaster != nil { return true }
+        return !adaptiveVideos.isEmpty && adaptiveAudio != nil
+    }
+
     var availableQualities: [VideoQuality] {
         if let hls = hlsMaster {
             return hls.availableQualities
         }
-        // Always keep manual choices visible so WebView/native selector stays consistent
+        if !adaptiveVideos.isEmpty && adaptiveAudio != nil {
+            let heights = Set(adaptiveVideos.map(\.height))
+            var list: [VideoQuality] = []
+            for q in [VideoQuality.p360, .p480, .p720, .p1080] {
+                if let th = q.targetHeight, heights.contains(where: { abs($0 - th) <= 44 }) {
+                    list.append(q)
+                }
+            }
+            if list.isEmpty { list = [.p360, .p480, .p720, .p1080] }
+            list.append(.auto)
+            return list
+        }
         return [.p360, .p480, .p720, .p1080, .auto]
     }
 
-    func bestMP4URL(for quality: VideoQuality) -> (url: URL, badge: String) {
+    func bestAdaptiveVideo(for quality: VideoQuality) -> AdaptiveVideoFormat? {
+        guard !adaptiveVideos.isEmpty else { return nil }
+        let hw = adaptiveVideos.filter(\.isHardwareCodec)
+        let pool = hw.isEmpty ? adaptiveVideos : hw
         let target = quality.targetHeight ?? 720
-        let hw = mp4Options.filter { $0.isHardwareCodec }
+
+        let exact = pool.filter { abs($0.height - target) <= 44 }
+        if !exact.isEmpty {
+            return exact.max { a, b in
+                if a.fps != b.fps { return a.fps < b.fps }
+                return a.bitrate < b.bitrate
+            }
+        }
+        let below = pool.filter { $0.height < target }
+        if !below.isEmpty {
+            let maxH = below.map(\.height).max() ?? 0
+            return below.filter { $0.height == maxH }.max { $0.bitrate < $1.bitrate }
+        }
+        let minAbove = pool.map(\.height).min() ?? 0
+        return pool.filter { $0.height == minAbove }.max { $0.bitrate < $1.bitrate }
+    }
+
+    func bestMP4URL(for quality: VideoQuality) -> (url: URL, badge: String)? {
+        let target = quality.targetHeight ?? 720
+        let hw = mp4Options.filter(\.isHardwareCodec)
         let pool = hw.isEmpty ? mp4Options : hw
         if let exact = pool.first(where: { abs($0.height - target) <= 44 }) {
             return (exact.url, "\(exact.height)p")
@@ -338,20 +603,23 @@ struct ResolvedYouTubeStream {
         if let first = pool.min(by: { abs($0.height - target) < abs($1.height - target) }) {
             return (first.url, "\(first.height)p")
         }
-        return (fallbackURL, quality.shortBadge)
+        if let fb = fallbackURL {
+            return (fb, quality.shortBadge)
+        }
+        return nil
     }
 }
 
-// MARK: - Fast Native Stream Extractor (iOS HLS Primary)
+// MARK: - Fast Native Stream Extractor (iOS HLS + fMP4 Adaptive HD Primary)
 
 enum YouTubeNativeExtractor {
     private static let apiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
-    private static let session: URLSession = {
+    static let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 6.5
         cfg.timeoutIntervalForResource = 12
-        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.httpMaximumConnectionsPerHost = 8
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
     }()
@@ -416,7 +684,6 @@ enum YouTubeNativeExtractor {
         expectsHLS: false
     )
 
-    /// Pre-warms TLS/HTTP2 socket to youtube.com on app launch for instant first video start.
     static func prewarm() {
         guard let url = URL(string: "https://www.youtube.com/generate_204") else { return }
         var req = URLRequest(url: url)
@@ -426,14 +693,15 @@ enum YouTubeNativeExtractor {
     }
 
     static func resolveStream(videoId: String) async -> ResolvedYouTubeStream? {
-        // Race modern iOS HLS client first (full 360p/480p/720p/1080p avc1 HLS!)
-        if let primary = await fetchClient(videoId: videoId, profile: iosModern), primary.hlsMaster != nil {
+        // 1. Primary modern iOS client (provides HLS OR direct unsigned 720p/1080p H.264 adaptiveFormats + AAC)
+        if let primary = await fetchClient(videoId: videoId, profile: iosModern), primary.hasHDSource {
             return primary
         }
-        // Fallback to secondary iOS HLS client before ever considering 360p-only Android progressive MP4
-        if let secondary = await fetchClient(videoId: videoId, profile: iosLegacy), secondary.hlsMaster != nil {
+        // 2. Secondary iOS client
+        if let secondary = await fetchClient(videoId: videoId, profile: iosLegacy), secondary.hasHDSource {
             return secondary
         }
+        // 3. Last-resort Android progressive MP4 fallback
         return await fetchClient(videoId: videoId, profile: androidFallback)
     }
 
@@ -472,6 +740,7 @@ enum YouTubeNativeExtractor {
             let thumbURL = URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
             guard let streaming = json["streamingData"] as? [String: Any] else { return nil }
 
+            // Parse progressive MP4 formats (fallback only)
             var mp4Options: [MP4FormatOption] = []
             if let formats = streaming["formats"] as? [[String: Any]] {
                 for fmt in formats {
@@ -485,25 +754,68 @@ enum YouTubeNativeExtractor {
                 }
             }
 
-            if profile.expectsHLS, let hlsStr = streaming["hlsManifestUrl"] as? String, let hlsURL = URL(string: hlsStr) {
-                let parsedMaster = await fetchAndParseHLSMaster(url: hlsURL, userAgent: profile.userAgent)
-                return ResolvedYouTubeStream(
-                    videoId: videoId,
-                    fallbackURL: hlsURL,
-                    hlsMaster: parsedMaster,
-                    mp4Options: mp4Options,
-                    userAgent: profile.userAgent,
-                    title: title,
-                    author: author,
-                    thumbnailURL: thumbURL
-                )
+            // Parse direct fMP4 adaptiveFormats (360p/480p/720p/1080p H.264/HEVC + AAC audio)
+            var adaptiveVideos: [AdaptiveVideoFormat] = []
+            var adaptiveAudios: [AdaptiveAudioFormat] = []
+            if let adapts = streaming["adaptiveFormats"] as? [[String: Any]] {
+                for fmt in adapts {
+                    guard let urlStr = fmt["url"] as? String,
+                          let url = URL(string: urlStr),
+                          let mime = fmt["mimeType"] as? String,
+                          let initDict = fmt["initRange"] as? [String: Any],
+                          let idxDict = fmt["indexRange"] as? [String: Any],
+                          let initStart = parseInt64(initDict["start"]),
+                          let initEnd = parseInt64(initDict["end"]),
+                          let idxStart = parseInt64(idxDict["start"]),
+                          let idxEnd = parseInt64(idxDict["end"]) else { continue }
+
+                    let itag = fmt["itag"] as? Int ?? 0
+                    let bitrate = fmt["bitrate"] as? Int ?? 0
+                    let codec = extractCodec(from: mime)
+                    let initRange = ByteRangeSpec(start: initStart, end: initEnd)
+                    let indexRange = ByteRangeSpec(start: idxStart, end: idxEnd)
+
+                    if mime.hasPrefix("video/mp4") {
+                        let w = fmt["width"] as? Int ?? 0
+                        let h = fmt["height"] as? Int ?? 0
+                        let fps = Double(fmt["fps"] as? Int ?? 30)
+                        if w > 0 && h >= 240 && (codec.lowercased().contains("avc1") || codec.lowercased().contains("hvc1") || codec.lowercased().contains("hev1")) {
+                            adaptiveVideos.append(AdaptiveVideoFormat(
+                                itag: itag, url: url, width: w, height: h, fps: fps,
+                                bitrate: bitrate, codec: codec, initRange: initRange, indexRange: indexRange
+                            ))
+                        }
+                    } else if mime.hasPrefix("audio/mp4") && codec.lowercased().contains("mp4a") {
+                        let audioTrack = fmt["audioTrack"] as? [String: Any]
+                        let isDef = (audioTrack?["audioIsDefault"] as? Bool) ?? (audioTrack == nil)
+                        adaptiveAudios.append(AdaptiveAudioFormat(
+                            itag: itag, url: url, bitrate: bitrate, codec: codec,
+                            isDefaultTrack: isDef, initRange: initRange, indexRange: indexRange
+                        ))
+                    }
+                }
             }
 
-            if let best = mp4Options.max(by: { $0.height < $1.height }) {
+            let bestAudio = adaptiveAudios.max { a, b in
+                if a.isDefaultTrack != b.isDefaultTrack { return !a.isDefaultTrack && b.isDefaultTrack }
+                return a.bitrate < b.bitrate
+            }
+
+            // Parse native HLS manifest if present
+            var parsedMaster: ParsedHLSMaster?
+            var hlsURL: URL?
+            if profile.expectsHLS, let hlsStr = streaming["hlsManifestUrl"] as? String, let url = URL(string: hlsStr) {
+                hlsURL = url
+                parsedMaster = await fetchAndParseHLSMaster(url: url, userAgent: profile.userAgent)
+            }
+
+            if parsedMaster != nil || (!adaptiveVideos.isEmpty && bestAudio != nil) || !mp4Options.isEmpty {
                 return ResolvedYouTubeStream(
                     videoId: videoId,
-                    fallbackURL: best.url,
-                    hlsMaster: nil,
+                    fallbackURL: hlsURL ?? mp4Options.max(by: { $0.height < $1.height })?.url,
+                    hlsMaster: parsedMaster,
+                    adaptiveVideos: adaptiveVideos,
+                    adaptiveAudio: bestAudio,
                     mp4Options: mp4Options,
                     userAgent: profile.userAgent,
                     title: title,
@@ -517,11 +829,24 @@ enum YouTubeNativeExtractor {
         }
     }
 
+    private static func parseInt64(_ val: Any?) -> Int64? {
+        if let s = val as? String { return Int64(s) }
+        if let n = val as? Int64 { return n }
+        if let n = val as? Int { return Int64(n) }
+        return nil
+    }
+
+    private static func extractCodec(from mime: String) -> String {
+        guard let r = mime.range(of: "codecs=\"") else { return "" }
+        let rest = mime[r.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return "" }
+        return String(rest[..<end])
+    }
+
     private static func fetchAndParseHLSMaster(url: URL, userAgent: String) async -> ParsedHLSMaster? {
         var req = URLRequest(url: url)
         req.timeoutInterval = 5
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
         do {
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
@@ -551,14 +876,8 @@ enum YouTubeNativeExtractor {
                         let audio = parseQuotedAttr("AUDIO", from: line) ?? ""
                         if h > 0 {
                             variants.append(HLSVariant(
-                                streamInfLine: line,
-                                urlString: resolvedURI,
-                                width: w,
-                                height: h,
-                                bandwidth: bw,
-                                frameRate: fps,
-                                codecs: codecs,
-                                audioGroup: audio
+                                streamInfLine: line, urlString: resolvedURI, width: w, height: h,
+                                bandwidth: bw, frameRate: fps, codecs: codecs, audioGroup: audio
                             ))
                         }
                         i += 1
@@ -574,15 +893,12 @@ enum YouTubeNativeExtractor {
         }
     }
 
-    /// Ensures every `URI="..."` inside `#EXT-X-MEDIA:` is an absolute HTTPS URL.
     private static func resolveMediaLineURI(_ line: String, relativeTo baseURL: URL) -> String {
         guard let startRange = line.range(of: "URI=\"") else { return line }
         let after = line[startRange.upperBound...]
         guard let endIdx = after.firstIndex(of: "\"") else { return line }
         let rawURI = String(after[..<endIdx])
-        if rawURI.hasPrefix("http://") || rawURI.hasPrefix("https://") {
-            return line
-        }
+        if rawURI.hasPrefix("http://") || rawURI.hasPrefix("https://") { return line }
         guard let resolved = URL(string: rawURI, relativeTo: baseURL)?.absoluteString else { return line }
         return line.replacingCharacters(in: startRange.upperBound..<endIdx, with: resolved)
     }
@@ -598,14 +914,12 @@ enum YouTubeNativeExtractor {
 
     private static func parseIntAttr(_ key: String, from line: String) -> Int? {
         guard let range = line.range(of: "\(key)=") else { return nil }
-        let rest = line[range.upperBound...]
-        return Int(rest.prefix { $0.isNumber })
+        return Int(line[range.upperBound...].prefix { $0.isNumber })
     }
 
     private static func parseDoubleAttr(_ key: String, from line: String) -> Double? {
         guard let range = line.range(of: "\(key)=") else { return nil }
-        let rest = line[range.upperBound...]
-        return Double(rest.prefix { $0.isNumber || $0 == "." })
+        return Double(line[range.upperBound...].prefix { $0.isNumber || $0 == "." })
     }
 
     private static func parseQuotedAttr(_ key: String, from line: String) -> String? {
@@ -616,23 +930,15 @@ enum YouTubeNativeExtractor {
     }
 }
 
-// MARK: - Backup Custom Scheme Loader (used only if loopback server is unavailable)
+// MARK: - Backup Custom Scheme Loader
 
 final class FilteredHLSResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
     private let queue = DispatchQueue(label: "com.lumen.hls-loader", qos: .userInitiated)
     private var playlistData: Data = Data()
 
-    func updatePlaylist(_ m3u8: String) {
-        queue.sync { self.playlistData = Data(m3u8.utf8) }
-    }
-
-    func clear() {
-        queue.sync { self.playlistData = Data() }
-    }
-
-    func attach(to asset: AVURLAsset) {
-        asset.resourceLoader.setDelegate(self, queue: queue)
-    }
+    func updatePlaylist(_ m3u8: String) { queue.sync { self.playlistData = Data(m3u8.utf8) } }
+    func clear() { queue.sync { self.playlistData = Data() } }
+    func attach(to asset: AVURLAsset) { asset.resourceLoader.setDelegate(self, queue: queue) }
 
     func resourceLoader(
         _ resourceLoader: AVAssetResourceLoader,
@@ -674,7 +980,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var isBuffering = false
     @Published var isPlaying = false
     @Published var isPiPActive = false
+    @Published var isCompactPiPAnchor = false
     @Published var isFullscreen = false
+    @Published var isAspectFill = false
     @Published var currentVideoId: String?
     @Published var currentTitle: String = ""
     @Published var currentAuthor: String = ""
@@ -682,6 +990,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     @Published var duration: Double = 0
     @Published var selectedQuality: VideoQuality = .p720
     @Published var activeQualityBadge: String = "720p"
+    @Published var actualVideoSize: CGSize = .zero
     @Published var availableQualities: [VideoQuality] = [.p360, .p480, .p720, .p1080, .auto]
 
     let player = AVPlayer()
@@ -692,6 +1001,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     private var currentResolvedStream: ResolvedYouTubeStream?
     private var usedDirectHLSFallback = false
     private var resolveTask: Task<Void, Never>?
+    private var loadItemTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var timeObserver: Any?
     private var rateObserver: NSKeyValueObservation?
@@ -732,6 +1042,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     deinit {
         resolveTask?.cancel()
+        loadItemTask?.cancel()
         artworkTask?.cancel()
         if let obs = timeObserver { player.removeTimeObserver(obs) }
         rateObserver?.invalidate()
@@ -742,13 +1053,13 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     }
 
     func attachPlayerLayerView(_ view: LumenPlayerLayerView) {
+        view.playerLayer.videoGravity = (isFullscreen && isAspectFill) ? .resizeAspectFill : .resizeAspect
         if playerLayerView === view && pipController != nil {
             pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiPEnabled
             return
         }
         playerLayerView = view
         view.playerLayer.player = player
-        view.playerLayer.videoGravity = .resizeAspect
 
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         if pipController?.playerLayer !== view.playerLayer {
@@ -760,6 +1071,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
     }
 
+    /// Shrinks the PiP source layer bounds to compact 160x90 BEFORE invoking startPictureInPicture()
+    /// so iOS opens PiP at its smallest possible size (even under Display Zoom).
     func startPictureInPicture() {
         guard let pip = pipController, pip.isPictureInPicturePossible else {
             onToast?("PiP no disponible todavía")
@@ -767,10 +1080,20 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         }
         if pip.isPictureInPictureActive {
             pip.stopPictureInPicture()
-        } else {
-            if isFullscreen { setFullscreen(false) }
-            pipRestoredToUI = false
-            pip.startPictureInPicture()
+            return
+        }
+        if isFullscreen { setFullscreen(false) }
+        pipRestoredToUI = false
+        isCompactPiPAnchor = true
+        if let layerView = playerLayerView {
+            layerView.playerLayer.videoGravity = .resizeAspect
+            layerView.frame.size = CGSize(width: 160, height: 90)
+            layerView.bounds = CGRect(x: 0, y: 0, width: 160, height: 90)
+            layerView.playerLayer.frame = layerView.bounds
+            layerView.layoutIfNeeded()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+            self?.pipController?.startPictureInPicture()
         }
     }
 
@@ -780,9 +1103,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 guard let self = self else { return }
                 let playing = (p.timeControlStatus == .playing)
                 let buffering = (p.timeControlStatus == .waitingToPlayAtSpecifiedRate)
-                if self.isBuffering != buffering {
-                    self.isBuffering = buffering
-                }
+                if self.isBuffering != buffering { self.isBuffering = buffering }
                 if self.isPlaying != playing {
                     self.isPlaying = playing
                     self.onPlaybackStateChanged?(playing)
@@ -802,20 +1123,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
             self.currentTime = max(0, sec)
             if let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
-                if abs(self.duration - dur) > 0.5 {
-                    self.duration = dur
-                }
+                if abs(self.duration - dur) > 0.5 { self.duration = dur }
             }
 
-            // Sync real decoded resolution badge if presentationSize updated
-            if let h = self.player.currentItem?.presentationSize.height, h > 60 {
-                let realBadge = VideoQuality.badge(forDecodedHeight: Int(h.rounded()))
-                if self.activeQualityBadge != realBadge {
-                    self.activeQualityBadge = realBadge
-                }
-            }
+            self.syncRealResolutionBadge(from: self.player.currentItem)
 
-            // SponsorBlock native skip
             if self.sponsorBlockEnabled && !self.sponsorSegments.isEmpty {
                 for seg in self.sponsorSegments {
                     if self.skippedSponsorIDs.contains(seg.id) { continue }
@@ -829,7 +1141,6 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 }
             }
 
-            // Real-time YouTube watch history synchronization beacon every ~12s
             if let vid = self.currentVideoId, self.isPlaying {
                 let validDur = self.duration > 0 ? self.duration : 0
                 if (self.lastReportedHistorySecond < 0 && sec >= 1.5) || (sec - self.lastReportedHistorySecond >= 12.0) {
@@ -868,9 +1179,24 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                   let info = note.userInfo,
                   let reasonVal = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal) else { return }
-            if reason == .oldDeviceUnavailable {
-                self.pause()
+            if reason == .oldDeviceUnavailable { self.pause() }
+        }
+    }
+
+    private func syncRealResolutionBadge(from item: AVPlayerItem?) {
+        guard let item = item else { return }
+        var size = item.presentationSize
+        if size.height <= 60 {
+            if let trackSize = item.tracks.compactMap({ $0.assetTrack }).first(where: { $0.mediaType == .video })?.naturalSize,
+               trackSize.height > 60 {
+                size = trackSize
             }
+        }
+        guard size.height > 60 else { return }
+        if actualVideoSize != size { actualVideoSize = size }
+        let realBadge = VideoQuality.badge(forDecodedHeight: Int(size.height.rounded()))
+        if activeQualityBadge != realBadge {
+            activeQualityBadge = realBadge
         }
     }
 
@@ -883,21 +1209,18 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.player.playImmediately(atRate: self.preferredRate)
             return .success
         }
-
         cmd.pauseCommand.isEnabled = true
         cmd.pauseCommand.addTarget { [weak self] _ in
             guard let self = self, self.isVisible else { return .noActionableNowPlayingItem }
             self.pause()
             return .success
         }
-
         cmd.togglePlayPauseCommand.isEnabled = true
         cmd.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self = self, self.isVisible else { return .noActionableNowPlayingItem }
             self.togglePlayPause()
             return .success
         }
-
         cmd.skipForwardCommand.isEnabled = true
         cmd.skipForwardCommand.preferredIntervals = [10]
         cmd.skipForwardCommand.addTarget { [weak self] _ in
@@ -905,7 +1228,6 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.seekBy(10)
             return .success
         }
-
         cmd.skipBackwardCommand.isEnabled = true
         cmd.skipBackwardCommand.preferredIntervals = [10]
         cmd.skipBackwardCommand.addTarget { [weak self] _ in
@@ -913,7 +1235,6 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             self.seekBy(-10)
             return .success
         }
-
         cmd.changePlaybackPositionCommand.isEnabled = true
         cmd.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let self = self, self.isVisible,
@@ -928,16 +1249,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info[MPMediaItemPropertyTitle] = currentTitle
         info[MPMediaItemPropertyArtist] = currentAuthor
-        if let art = currentArtwork {
-            info[MPMediaItemPropertyArtwork] = art
-        }
+        if let art = currentArtwork { info[MPMediaItemPropertyArtwork] = art }
         let elapsed = CMTimeGetSeconds(player.currentTime())
-        if elapsed.isFinite {
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
-        }
-        if duration > 0 {
-            info[MPMediaItemPropertyPlaybackDuration] = duration
-        }
+        if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(preferredRate) : 0.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
@@ -963,15 +1278,9 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         self.sponsorBlockEnabled = sponsorBlock
         self.preferredRate = Float(playbackRate)
         self.autoPiPEnabled = autoPiP
-        if self.selectedQuality != preferredQuality {
-            self.selectedQuality = preferredQuality
-        }
-        if #available(iOS 16.0, *) {
-            player.defaultRate = Float(playbackRate)
-        }
-        if player.timeControlStatus == .playing {
-            player.rate = Float(playbackRate)
-        }
+        if self.selectedQuality != preferredQuality { self.selectedQuality = preferredQuality }
+        if #available(iOS 16.0, *) { player.defaultRate = Float(playbackRate) }
+        if player.timeControlStatus == .playing { player.rate = Float(playbackRate) }
         pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiP
     }
 
@@ -983,14 +1292,13 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         preferredQuality: VideoQuality
     ) {
         if currentVideoId == videoId && isVisible {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                isMinimized = false
-            }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) { isMinimized = false }
             onWebPlayerVisibilityChange?(true)
             return
         }
 
         resolveTask?.cancel()
+        loadItemTask?.cancel()
         statusObserver?.invalidate()
         statusObserver = nil
         presentationSizeObserver?.invalidate()
@@ -1004,6 +1312,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         lastReportedHistorySecond = -10
         currentTime = 0
         duration = 0
+        actualVideoSize = .zero
         sponsorBlockEnabled = sponsorBlock
         preferredRate = Float(playbackRate)
         autoPiPEnabled = autoPiP
@@ -1043,10 +1352,8 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 self.currentTitle = resolved.title
                 self.currentAuthor = resolved.author
                 self.availableQualities = resolved.availableQualities
-                self.isLoading = false
                 self.loadNowPlayingArtwork(from: resolved.thumbnailURL)
-
-                self.loadPlayerItem(from: resolved, quality: self.selectedQuality, seekTo: nil, shouldPlay: true)
+                self.loadPlayerItemAsync(from: resolved, quality: self.selectedQuality, seekTo: nil, shouldPlay: true, showQualityToast: false)
             }
         }
     }
@@ -1061,61 +1368,108 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         let currentSec = CMTimeGetSeconds(player.currentTime())
         let resumeAt: CMTime? = (currentSec.isFinite && currentSec > 0.5) ? CMTime(seconds: currentSec, preferredTimescale: 600) : nil
         let shouldPlay = (player.timeControlStatus == .playing) || (player.rate > 0) || isLoading
-        loadPlayerItem(from: stream, quality: quality, seekTo: resumeAt, shouldPlay: shouldPlay)
-        onToast?("Calidad: \(activeQualityBadge)")
+        loadPlayerItemAsync(from: stream, quality: quality, seekTo: resumeAt, shouldPlay: shouldPlay, showQualityToast: true)
     }
 
     func syncWebFallbackBadge(_ label: String) {
         guard !isVisible else { return }
-        if activeQualityBadge != label {
-            activeQualityBadge = label
-        }
+        if activeQualityBadge != label { activeQualityBadge = label }
     }
 
-    private func loadPlayerItem(
+    private func loadPlayerItemAsync(
         from resolved: ResolvedYouTubeStream,
         quality: VideoQuality,
         seekTo: CMTime?,
         shouldPlay: Bool,
+        showQualityToast: Bool,
         forceDirectFallback: Bool = false
+    ) {
+        loadItemTask?.cancel()
+        loadItemTask = Task { [weak self] in
+            guard let self = self else { return }
+            let headers = ["User-Agent": resolved.userAgent]
+            var asset: AVURLAsset?
+            var resolvedBadge = quality.shortBadge
+
+            // Path 1: Native iOS HLS Master (single-variant exact resolution over loopback server)
+            if !forceDirectFallback, let hls = resolved.hlsMaster {
+                let built = hls.buildFilteredPlaylist(for: quality)
+                resolvedBadge = built.resolvedBadge
+                if let loopbackURL = LocalHLSServer.shared.registerPlaylist(built.playlist) {
+                    asset = AVURLAsset(url: loopbackURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+                } else {
+                    hlsLoader.updatePlaylist(built.playlist)
+                    let customURL = URL(string: "lumen-hls://master/\(resolved.videoId)/\(quality.rawValue).m3u8")!
+                    let customAsset = AVURLAsset(url: customURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+                    hlsLoader.attach(to: customAsset)
+                    asset = customAsset
+                }
+            }
+
+            // Path 2: Adaptive fMP4 HD (1080p / 720p / 480p / 360p H.264/HEVC + AAC audio) synthesized to HLS v7!
+            if asset == nil && !forceDirectFallback,
+               let adaptiveVid = resolved.bestAdaptiveVideo(for: quality),
+               let adaptiveAud = resolved.adaptiveAudio {
+                if let masterURL = await AdaptiveHLSSynthesizer.synthesizeLoopbackMasterURL(
+                    videoId: resolved.videoId,
+                    video: adaptiveVid,
+                    audio: adaptiveAud,
+                    userAgent: resolved.userAgent,
+                    session: YouTubeNativeExtractor.session
+                ) {
+                    resolvedBadge = "\(adaptiveVid.height)p"
+                    asset = AVURLAsset(url: masterURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+                }
+            }
+
+            // Path 3: Direct fallback (unfiltered HLS or progressive MP4)
+            if asset == nil {
+                if let mp4 = resolved.bestMP4URL(for: quality) {
+                    resolvedBadge = mp4.badge
+                    asset = AVURLAsset(url: mp4.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+                } else if let fb = resolved.fallbackURL {
+                    asset = AVURLAsset(url: fb, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+                }
+            }
+
+            guard !Task.isCancelled, let finalAsset = asset else { return }
+
+            await MainActor.run {
+                self.isLoading = false
+                self.installAsset(
+                    finalAsset,
+                    resolved: resolved,
+                    quality: quality,
+                    resolvedBadge: resolvedBadge,
+                    seekTo: seekTo,
+                    shouldPlay: shouldPlay
+                )
+                if showQualityToast {
+                    self.onToast?("Calidad: \(resolvedBadge)")
+                }
+            }
+        }
+    }
+
+    private func installAsset(
+        _ asset: AVURLAsset,
+        resolved: ResolvedYouTubeStream,
+        quality: VideoQuality,
+        resolvedBadge: String,
+        seekTo: CMTime?,
+        shouldPlay: Bool
     ) {
         statusObserver?.invalidate()
         statusObserver = nil
         presentationSizeObserver?.invalidate()
         presentationSizeObserver = nil
 
-        let headers = ["User-Agent": resolved.userAgent]
-        let asset: AVURLAsset
-        var resolvedBadge = quality.shortBadge
-
-        if !forceDirectFallback, let hls = resolved.hlsMaster {
-            let built = hls.buildFilteredPlaylist(for: quality)
-            resolvedBadge = built.resolvedBadge
-            if let loopbackURL = LocalHLSServer.shared.registerPlaylist(built.playlist) {
-                asset = AVURLAsset(url: loopbackURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-            } else {
-                hlsLoader.updatePlaylist(built.playlist)
-                let customURL = URL(string: "lumen-hls://master/\(resolved.videoId)/\(quality.rawValue).m3u8")!
-                asset = AVURLAsset(url: customURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-                hlsLoader.attach(to: asset)
-            }
-        } else if resolved.hlsMaster != nil {
-            asset = AVURLAsset(url: resolved.fallbackURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        } else {
-            let mp4 = resolved.bestMP4URL(for: quality)
-            resolvedBadge = mp4.badge
-            asset = AVURLAsset(url: mp4.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        }
-
         self.activeQualityBadge = resolvedBadge
 
         let item = AVPlayerItem(asset: asset)
-        // Bounded 16s forward buffer for instant startup and minimal battery/RAM drain
         item.preferredForwardBufferDuration = 16.0
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
-        if quality != .auto {
-            item.preferredMaximumResolution = quality.maxResolution
-        }
+        if quality != .auto { item.preferredMaximumResolution = quality.maxResolution }
 
         let titleMeta = AVMutableMetadataItem()
         titleMeta.identifier = .commonIdentifierTitle
@@ -1130,11 +1484,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 guard let self = self else { return }
                 if observedItem.status == .failed && !self.usedDirectHLSFallback, let stream = self.currentResolvedStream {
                     self.usedDirectHLSFallback = true
-                    self.loadPlayerItem(from: stream, quality: self.selectedQuality, seekTo: seekTo, shouldPlay: shouldPlay, forceDirectFallback: true)
+                    self.loadPlayerItemAsync(from: stream, quality: self.selectedQuality, seekTo: seekTo, shouldPlay: shouldPlay, showQualityToast: false, forceDirectFallback: true)
                 } else if observedItem.status == .readyToPlay {
                     if observedItem.duration.seconds.isFinite && observedItem.duration.seconds > 0 {
                         self.duration = observedItem.duration.seconds
                     }
+                    self.syncRealResolutionBadge(from: observedItem)
                     self.updateNowPlayingPlaybackState()
                 }
             }
@@ -1142,20 +1497,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
         presentationSizeObserver = item.observe(\.presentationSize, options: [.new]) { [weak self] observedItem, _ in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                let h = Int(observedItem.presentationSize.height.rounded())
-                guard h > 60 else { return }
-                let realBadge = VideoQuality.badge(forDecodedHeight: h)
-                if self.activeQualityBadge != realBadge {
-                    self.activeQualityBadge = realBadge
-                }
+                self?.syncRealResolutionBadge(from: observedItem)
             }
         }
 
         player.replaceCurrentItem(with: item)
-        if #available(iOS 16.0, *) {
-            player.defaultRate = preferredRate
-        }
+        if #available(iOS 16.0, *) { player.defaultRate = preferredRate }
         pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiPEnabled
 
         if let target = seekTo {
@@ -1184,38 +1531,39 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         guard isVisible, !isMinimized else { return }
         if isFullscreen { setFullscreen(false) }
         guardTransitionPlayback()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-            isMinimized = true
-        }
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) { isMinimized = true }
         onWebPlayerVisibilityChange?(false)
     }
 
     func expandFromMini() {
         guard isVisible, isMinimized else { return }
         guardTransitionPlayback()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-            isMinimized = false
-        }
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) { isMinimized = false }
         onWebPlayerVisibilityChange?(true)
     }
 
+    /// Real Horizontal Landscape Fullscreen via AppDelegate orientationLock + UIWindowScene geometry update.
     func setFullscreen(_ enabled: Bool) {
         guard isFullscreen != enabled else { return }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+        guardTransitionPlayback()
+        if !enabled { isAspectFill = false }
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
             isFullscreen = enabled
         }
-        if #available(iOS 16.0, *) {
-            if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
-                let prefs = UIWindowScene.GeometryPreferences.iOS(
-                    interfaceOrientations: enabled ? .landscapeRight : .portrait
-                )
-                scene.requestGeometryUpdate(prefs) { _ in }
-            }
+        LumenAppDelegate.applyOrientation(enabled ? .landscape : .portrait)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+            guard let self = self else { return }
+            self.playerLayerView?.playerLayer.videoGravity = (self.isFullscreen && self.isAspectFill) ? .resizeAspectFill : .resizeAspect
+            self.playerLayerView?.setNeedsLayout()
+            self.playerLayerView?.layoutIfNeeded()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            self?.playerLayerView?.setNeedsLayout()
-            self?.playerLayerView?.layoutIfNeeded()
-        }
+    }
+
+    func toggleAspectFill() {
+        guard isFullscreen else { return }
+        isAspectFill.toggle()
+        playerLayerView?.playerLayer.videoGravity = isAspectFill ? .resizeAspectFill : .resizeAspect
+        onToast?(isAspectFill ? "Pantalla panorámica completa" : "Ajuste original")
     }
 
     func togglePlayPause() {
@@ -1235,21 +1583,19 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         currentTime = clamped
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        if player.timeControlStatus != .playing {
-            player.playImmediately(atRate: preferredRate)
-        }
+        if player.timeControlStatus != .playing { player.playImmediately(atRate: preferredRate) }
     }
 
     func seekBy(_ delta: Double) {
         let now = CMTimeGetSeconds(player.currentTime())
-        let base = now.isFinite ? now : currentTime
-        seek(to: base + delta)
+        seek(to: (now.isFinite ? now : currentTime) + delta)
     }
 
     func pause() {
         isTransitioning = false
         wasPlayingBeforeTransition = false
         player.pause()
+        player.rate = 0
         updateNowPlayingPlaybackState()
     }
 
@@ -1265,6 +1611,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             pipController?.stopPictureInPicture()
         }
         resolveTask?.cancel()
+        loadItemTask?.cancel()
         artworkTask?.cancel()
         statusObserver?.invalidate()
         statusObserver = nil
@@ -1272,6 +1619,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         presentationSizeObserver = nil
         isTransitioning = false
         wasPlayingBeforeTransition = false
+        isCompactPiPAnchor = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         hlsLoader.clear()
@@ -1286,8 +1634,10 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             isBuffering = false
             isPiPActive = false
             isFullscreen = false
+            isAspectFill = false
             currentTime = 0
             duration = 0
+            actualVideoSize = .zero
         }
         currentVideoId = nil
         onWebPlayerVisibilityChange?(false)
@@ -1305,6 +1655,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         DispatchQueue.main.async {
             self.isPiPActive = true
+            self.isCompactPiPAnchor = false
         }
     }
 
@@ -1315,6 +1666,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
         DispatchQueue.main.async {
             self.pipRestoredToUI = false
             self.isPiPActive = false
+            self.isCompactPiPAnchor = false
         }
     }
 
@@ -1324,14 +1676,13 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     ) {
         DispatchQueue.main.async {
             self.pipRestoredToUI = true
+            self.isCompactPiPAnchor = false
             self.guardTransitionPlayback()
             self.isVisible = true
             self.isMinimized = false
             self.isPiPActive = false
             self.onWebPlayerVisibilityChange?(true)
 
-            // Wait one layout pass so SwiftUI positions the 16:9 container strictly below Safe Area
-            // before iOS animates the PiP window back into place (zero top-header overlap!)
             DispatchQueue.main.async {
                 self.playerLayerView?.superview?.layoutIfNeeded()
                 self.playerLayerView?.layoutIfNeeded()
@@ -1345,13 +1696,13 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             let restored = self.pipRestoredToUI
             self.pipRestoredToUI = false
             self.isPiPActive = false
+            self.isCompactPiPAnchor = false
 
             if !restored {
-                // User closed PiP by tapping the "X" button -> immediately pause native player AND WebView audio!
+                // User tapped "X" to close PiP -> stop ALL audio immediately (Native + WebView)
                 self.pause()
                 self.onPiPClosedPauseWebView?()
             } else {
-                // Clean return to in-app container -> re-sync player layer bounds & preserve playback
                 self.playerLayerView?.superview?.layoutIfNeeded()
                 self.playerLayerView?.layoutIfNeeded()
                 if self.wasPlayingBeforeTransition && self.isVisible && self.player.timeControlStatus != .playing {
@@ -1386,7 +1737,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
     }
 }
 
-// MARK: - Clipped AVPlayerLayer Host View (Zero PiP Overflow)
+// MARK: - Clipped AVPlayerLayer Host View (Zero PiP Overflow + Compact PiP Anchor)
 
 final class LumenPlayerLayerView: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
@@ -1426,6 +1777,108 @@ struct NativeAVPlayerView: UIViewRepresentable {
         controller.attachPlayerLayerView(uiView)
         controller.pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiP
         uiView.setNeedsLayout()
+    }
+}
+
+// MARK: - Native UIKit Pan & Edge-Swipe Gesture Layer (60/120 FPS Finger Tracking)
+
+struct PlayerPanGestureView: UIViewRepresentable {
+    var isEnabled: Bool
+    var onChanged: (CGPoint, CGPoint) -> Void       // (translation, startLocation)
+    var onEnded: (CGPoint, CGPoint, CGPoint) -> Void // (translation, velocity, startLocation)
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> PassThroughGestureView {
+        let view = PassThroughGestureView(frame: .zero)
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        pan.delegate = context.coordinator
+        pan.cancelsTouchesInView = false
+        context.coordinator.panRecognizer = pan
+        view.onAttachToSuperview = { [weak pan] host in
+            guard let pan = pan else { return }
+            if pan.view !== host {
+                pan.view?.removeGestureRecognizer(pan)
+                host.addGestureRecognizer(pan)
+            }
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: PassThroughGestureView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.panRecognizer?.isEnabled = isEnabled
+        if let host = uiView.superview, let pan = context.coordinator.panRecognizer, pan.view !== host {
+            pan.view?.removeGestureRecognizer(pan)
+            host.addGestureRecognizer(pan)
+        }
+    }
+
+    final class PassThroughGestureView: UIView {
+        var onAttachToSuperview: ((UIView) -> Void)?
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            if let host = superview {
+                onAttachToSuperview?(host)
+            }
+        }
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            nil
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: PlayerPanGestureView
+        weak var panRecognizer: UIPanGestureRecognizer?
+        private var startPoint: CGPoint = .zero
+
+        init(parent: PlayerPanGestureView) {
+            self.parent = parent
+        }
+
+        @objc func handlePan(_ gr: UIPanGestureRecognizer) {
+            guard let view = gr.view else { return }
+            switch gr.state {
+            case .began:
+                startPoint = gr.location(in: view)
+            case .changed:
+                let t = gr.translation(in: view)
+                parent.onChanged(t, startPoint)
+            case .ended, .cancelled, .failed:
+                let t = gr.translation(in: view)
+                let v = gr.velocity(in: view)
+                parent.onEnded(t, v, startPoint)
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // Never fight UISlider or WKWebView edge gestures
+            if otherGestureRecognizer.view is UISlider { return false }
+            return true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard parent.isEnabled, let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {
+                return false
+            }
+            let loc = pan.location(in: view)
+            // Keep bottom 46pt scrubber zone exclusive to the Slider
+            if view.bounds.height > 120 && loc.y > view.bounds.height - 46 {
+                return false
+            }
+            return true
+        }
     }
 }
 

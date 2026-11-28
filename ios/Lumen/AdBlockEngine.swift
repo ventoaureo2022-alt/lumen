@@ -521,8 +521,28 @@ enum AdBlockEngine {
                 height: 100% !important;
               }
 
-              /* Anchor filter chips in WatchPage strictly in-flow (pure CSS, zero JS thrash) */
+              /* Anchor ALL WatchPage filter/category chips strictly in normal scroll flow (never float over cards!) */
+              html.lumen-watch-route ytm-feed-filter-chip-bar-renderer,
+              html.lumen-watch-route ytm-related-chip-cloud-renderer,
+              html.lumen-watch-route ytm-chip-cloud-renderer,
+              html.lumen-watch-route yt-chip-cloud-renderer,
+              html.lumen-watch-route yt-chip-bar-view-model,
+              html.lumen-watch-route chip-bar-view-model,
+              html.lumen-watch-route ytm-sticky-header-renderer,
+              html.lumen-watch-route .chip-bar,
+              html.lumen-watch-route .chip-bar-container,
+              html.lumen-watch-route .related-chips-slot-wrapper,
+              html.lumen-watch-route .chip-bar-contents,
+              html.lumen-watch-route .sticky-player-header,
+              html.lumen-watch-route [class*="ChipBar"],
+              html.lumen-watch-route [class*="chip-bar"],
+              html.lumen-watch-route [class*="chipCloud"],
+              html.lumen-watch-route [class*="ChipCloud"],
+              html.lumen-watch-route [class*="FilterChip"],
+              html.lumen-watch-route [class*="stickyHeader"],
+              html.lumen-watch-route [class*="StickyHeader"],
               ytm-watch ytm-feed-filter-chip-bar-renderer,
+              ytm-watch ytm-related-chip-cloud-renderer,
               ytm-watch ytm-chip-cloud-renderer,
               ytm-watch yt-chip-bar-view-model,
               ytm-watch chip-bar-view-model,
@@ -536,6 +556,7 @@ enum AdBlockEngine {
               ytm-watch [class*="FilterChipBar"] {
                 position: relative !important;
                 top: auto !important;
+                bottom: auto !important;
                 left: auto !important;
                 right: auto !important;
                 transform: none !important;
@@ -1081,6 +1102,8 @@ enum AdBlockEngine {
                 if (isWatch) {
                   send({ type: 'watchVideo', videoId: vid });
                   setTimeout(() => applyMoviePlayerQuality(window.__lumenConfig.preferredQuality), 400);
+                  setTimeout(unstickWatchChipAncestors, 450);
+                  setTimeout(unstickWatchChipAncestors, 1300);
                 } else if (isShorts) {
                   send({ type: 'enterShorts' });
                   setTimeout(manageShortsSlides, 280);
@@ -1116,12 +1139,51 @@ enum AdBlockEngine {
           };
           window.addEventListener('popstate', () => setTimeout(checkRoute, 0));
           window.addEventListener('yt-navigate-finish', () => setTimeout(checkRoute, 40));
+          // Lightweight RAF-throttled un-sticker for WatchPage category chips ("Todos", "Rockstar", etc.)
+          // Searches the entire watch document (NOT restricted to ytm-watch!) excluding engagement panels.
+          let watchChipsRafId = 0;
+          function unstickWatchChipAncestors() {
+            if (!document.documentElement.classList.contains('lumen-watch-route')) return;
+            try {
+              const sampleChips = document.querySelectorAll(
+                'chip-shape, yt-chip-cloud-chip-renderer, ytm-chip-cloud-chip-renderer, ytm-related-chip-cloud-renderer, ytm-feed-filter-chip-bar-renderer, yt-chip-bar-view-model, chip-bar-view-model, [class*="chip-bar"], [class*="ChipBar"], [role="tab"]'
+              );
+              const seen = new Set();
+              sampleChips.forEach(chip => {
+                if (chip.closest('ytm-engagement-panel')) return;
+                let p = chip;
+                for (let depth = 0; depth < 8 && p && p !== document.body && p !== document.documentElement; depth++) {
+                  if (seen.has(p)) { p = p.parentElement; continue; }
+                  seen.add(p);
+                  if (p.tagName === 'YTM-ENGAGEMENT-PANEL') break;
+                  const cs = getComputedStyle(p);
+                  if (cs.position === 'fixed' || cs.position === 'sticky') {
+                    p.style.setProperty('position', 'relative', 'important');
+                    p.style.setProperty('top', 'auto', 'important');
+                    p.style.setProperty('bottom', 'auto', 'important');
+                    p.style.setProperty('transform', 'none', 'important');
+                    p.style.setProperty('z-index', '1', 'important');
+                  }
+                  p = p.parentElement;
+                }
+              });
+            } catch (e) {}
+          }
+
           window.addEventListener('scroll', () => {
-            if (!window.__lumenConfig.isShorts || shortsRafId) return;
-            shortsRafId = requestAnimationFrame(() => {
-              shortsRafId = 0;
-              manageShortsSlides();
-            });
+            if (window.__lumenConfig.isShorts) {
+              if (shortsRafId) return;
+              shortsRafId = requestAnimationFrame(() => {
+                shortsRafId = 0;
+                manageShortsSlides();
+              });
+            } else if (document.documentElement.classList.contains('lumen-watch-route')) {
+              if (watchChipsRafId) return;
+              watchChipsRafId = requestAnimationFrame(() => {
+                watchChipsRafId = 0;
+                unstickWatchChipAncestors();
+              });
+            }
           }, { passive: true });
 
           // Low-frequency fallback only (1200ms) for SPA edge cases

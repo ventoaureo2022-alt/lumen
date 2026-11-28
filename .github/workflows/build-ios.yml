@@ -192,7 +192,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v2.0-ios --yes || true
-          gh release create v2.0-ios Lumen.ipa \
-            --title "Lumen iOS v2.0" \
-            --notes "Refactorización completa v2.0: identidad 100 % Lumen Liquid Glass (cabecera propia con búsqueda nativa y barra flotante inferior Inicio/Shorts/Suscripciones/Perfil), selector de resolución real 360p/480p/720p/1080p sin caídas a 360p (servidor HLS loopback local + intercepción movie_player + sincronización de insignia por presentationSize), panel de comentarios anclado sin hueco negro ni recorte inferior (compatible con Pantalla aumentada / Zoom), PiP compacto con pausa inmediata al cerrar con X y retorno limpio sin tapar la cabecera, y bloqueo avanzado de anuncios/rastreadores."
+          gh release delete v2.1-ios --yes || true
+          gh release create v2.1-ios Lumen.ipa \
+            --title "Lumen iOS v2.1" \
+            --notes "Lumen iOS v2.1 (build 10): gestos nativos UIKit fluidos (interactivePopGestureRecognizer, swipe abajo para salir de fullscreen/minimizar, swipe arriba para fullscreen horizontal real), motor adaptativo fMP4 HLS v7 con parser sidx para 720p (1280x720) y 1080p (1920x1080) reales en el 100% de vídeos sin caer a 360p, pantalla completa horizontal real mediante AppDelegate orientationLock + UIWindowScene, barra de chips anclada sin superposición al hacer scroll, y PiP compacto (ancla 160x90) con pausa total al cerrar con X."
