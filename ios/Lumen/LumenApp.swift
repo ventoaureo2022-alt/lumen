@@ -15,7 +15,7 @@ struct LumenApp: App {
                 .preferredColorScheme(.dark)
         }
         .onChange(of: scenePhase) { newPhase in
-            if newPhase == .background || newPhase == .active {
+            if newPhase == .background || newPhase == .active || newPhase == .inactive {
                 configureAudioSession()
             }
         }
@@ -27,7 +27,7 @@ struct LumenApp: App {
             try session.setCategory(.playback, mode: .moviePlayback, options: [])
             try session.setActive(true)
         } catch {
-            // Audio session will retry on next playback
+            // Will retry automatically when media starts
         }
     }
 }

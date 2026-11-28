@@ -3,6 +3,8 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var model = LumenWebModel()
     @State private var showSettings = false
+    @State private var pillOffset = CGSize.zero
+    @State private var pillLastOffset = CGSize.zero
 
     private let coralGradient = LinearGradient(
         colors: [Color(red: 1.0, green: 0.37, blue: 0.23), Color(red: 1.0, green: 0.16, blue: 0.41)],
@@ -11,20 +13,39 @@ struct ContentView: View {
     )
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color(red: 0.03, green: 0.035, blue: 0.055)
+        ZStack {
+            // Full-bleed native Pro Max canvas — ZERO double bottom bar!
+            Color(red: 0.031, green: 0.035, blue: 0.055)
                 .ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                // Full YouTube Experience (real Google sign-in, Shorts, Chapters, zero ads)
-                YouTubeWebView(model: model)
-                    .ignoresSafeArea(edges: .horizontal)
+            YouTubeWebView(model: model)
+                .ignoresSafeArea(edges: [.horizontal, .bottom])
 
-                // Compact Native Liquid Glass Control Bar (5 real, 100%-working controls)
-                controlBar
+            // Subtle draggable Liquid Glass Lumen pill (never crowds the screen)
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    floatingLumenPill
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 74)
+                        .offset(pillOffset)
+                        .gesture(
+                            DragGesture()
+                                .onChanged { value in
+                                    pillOffset = CGSize(
+                                        width: pillLastOffset.width + value.translation.width,
+                                        height: pillLastOffset.height + value.translation.height
+                                    )
+                                }
+                                .onEnded { _ in
+                                    pillLastOffset = pillOffset
+                                }
+                        )
+                }
             }
 
-            // Floating Toast Overlay (SponsorBlock skips, PiP hints, timer alerts)
+            // Floating Liquid Glass Toast
             if let toast = model.toastMessage {
                 VStack {
                     Text(toast)
@@ -33,9 +54,9 @@ struct ContentView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
                         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
-                        .padding(.top, 12)
+                        .padding(.top, 10)
                     Spacer()
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -48,91 +69,41 @@ struct ContentView: View {
         }
     }
 
-    private var controlBar: some View {
-        HStack(spacing: 6) {
-            barButton(
-                icon: "chevron.left",
-                label: "Atrás",
-                active: false,
-                disabled: !model.canGoBack
-            ) {
-                model.goBack()
+    private var floatingLumenPill: some View {
+        Button {
+            showSettings = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(coralGradient)
+                if model.sleepRemainingSeconds > 0 {
+                    Text(formatTimer(model.sleepRemainingSeconds))
+                        .font(.system(size: 12, weight: .bold).monospacedDigit())
+                        .foregroundColor(.white)
+                }
             }
-
-            barButton(
-                icon: "house.fill",
-                label: "Inicio",
-                active: model.currentPath == "/" || model.currentPath.isEmpty
-            ) {
-                model.navigate(to: "https://m.youtube.com")
-            }
-
-            barButton(
-                icon: "bolt.fill",
-                label: "Shorts",
-                active: model.currentPath.hasPrefix("/shorts")
-            ) {
-                model.navigate(to: "https://m.youtube.com/shorts")
-            }
-
-            barButton(
-                icon: "pip.enter",
-                label: "PiP",
-                active: false
-            ) {
-                model.togglePiP()
-            }
-
-            barButton(
-                icon: "slider.horizontal.3",
-                label: model.sleepRemainingSeconds > 0 ? formatTimer(model.sleepRemainingSeconds) : "Lumen",
-                active: model.sleepRemainingSeconds > 0
-            ) {
-                showSettings = true
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .background(.ultraThinMaterial)
-        .overlay(
-            Rectangle()
-                .frame(height: 0.5)
-                .foregroundColor(Color.white.opacity(0.12)),
-            alignment: .top
-        )
-    }
-
-    private func barButton(
-        icon: String,
-        label: String,
-        active: Bool,
-        disabled: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
-                Text(label)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .foregroundStyle(active ? AnyShapeStyle(coralGradient) : AnyShapeStyle(Color.white.opacity(disabled ? 0.28 : 0.85)))
-            .background(
+            .padding(.horizontal, model.sleepRemainingSeconds > 0 ? 12 : 11)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
                 Capsule()
-                    .fill(active ? Color(red: 1.0, green: 0.26, blue: 0.34).opacity(0.16) : Color.clear)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.37, blue: 0.23).opacity(0.55), Color.white.opacity(0.16)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
             )
+            .shadow(color: .black.opacity(0.42), radius: 14, y: 6)
         }
-        .disabled(disabled)
+        .accessibilityLabel("Ajustes de Lumen")
     }
 
     private func formatTimer(_ secs: Int) -> String {
-        let m = secs / 60
-        let s = secs % 60
-        return String(format: "%d:%02d", m, s)
+        String(format: "%d:%02d", secs / 60, secs % 60)
     }
 }
 
@@ -145,34 +116,42 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Protección y segundo plano") {
+                Section("Lumen — Reproducción") {
+                    Toggle("PiP automático al salir de la app", isOn: $model.autoPiPEnabled)
+                        .onChange(of: model.autoPiPEnabled) { _ in model.syncScriptConfig() }
+
+                    Toggle("Audio con pantalla bloqueada", isOn: $model.backgroundAudioEnabled)
+                        .onChange(of: model.backgroundAudioEnabled) { _ in model.syncScriptConfig() }
+
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            model.togglePiP()
+                        }
+                    } label: {
+                        Label("Activar PiP ahora", systemImage: "pip.enter")
+                    }
+                }
+
+                Section("Bloqueo de anuncios") {
                     Toggle("Bloqueador de anuncios", isOn: $model.adBlockEnabled)
                         .onChange(of: model.adBlockEnabled) { _ in
                             model.syncScriptConfig()
                             model.reload()
                         }
 
-                    Toggle("Audio con pantalla bloqueada", isOn: $model.backgroundAudioEnabled)
-                        .onChange(of: model.backgroundAudioEnabled) { _ in
-                            model.syncScriptConfig()
-                        }
-
                     Toggle("SponsorBlock (saltar patrocinadores)", isOn: $model.sponsorBlockEnabled)
-                        .onChange(of: model.sponsorBlockEnabled) { _ in
-                            model.syncScriptConfig()
-                        }
+                        .onChange(of: model.sponsorBlockEnabled) { _ in model.syncScriptConfig() }
                 }
 
-                Section("Velocidad de reproducción") {
+                Section("Velocidad") {
                     Picker("Velocidad", selection: $model.playbackRate) {
                         ForEach(speeds, id: \.self) { s in
-                            Text(s == 1.0 ? "1x (Normal)" : "\(String(format: "%g", s))x").tag(s)
+                            Text(s == 1.0 ? "1x" : "\(String(format: "%g", s))x").tag(s)
                         }
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: model.playbackRate) { _ in
-                        model.syncScriptConfig()
-                    }
+                    .onChange(of: model.playbackRate) { _ in model.syncScriptConfig() }
                 }
 
                 Section("Temporizador de apagado") {
@@ -184,23 +163,23 @@ struct SettingsSheet: View {
                     }
                 }
 
-                Section("Acciones") {
+                Section {
                     Button {
                         model.reload()
                         dismiss()
                     } label: {
-                        Label("Recargar página", systemImage: "arrow.clockwise")
+                        Label("Recargar YouTube", systemImage: "arrow.clockwise")
                     }
 
                     Button(role: .destructive) {
                         model.clearCacheAndReload()
                         dismiss()
                     } label: {
-                        Label("Limpiar caché (sin cerrar tu cuenta)", systemImage: "trash")
+                        Label("Limpiar caché (mantiene tu cuenta)", systemImage: "trash")
                     }
                 }
             }
-            .navigationTitle("Ajustes de Lumen")
+            .navigationTitle("Lumen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
