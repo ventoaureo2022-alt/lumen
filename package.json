@@ -1,0 +1,20 @@
+{
+  "name": "lumen-app",
+  "version": "1.0.0",
+  "description": "Lumen — YouTube sin anuncios con diseño Apple Liquid Glass para iPhone (Cuenta Google, Shorts, Capítulos, PiP y 2º plano)",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "compression": "^1.8.0",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "youtubei.js": "^18.3.0"
+  }
+}
