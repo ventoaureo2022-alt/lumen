@@ -345,28 +345,38 @@ jobs:
           // Prueba B: Switch 720p -> 1080p -> 480p -> 720p keeping exact CMTime without freeze
           for qName in ["1080p", "480p", "720p"] {
               let resumeSec = max(1.0, CMTimeGetSeconds(player.currentTime()))
+              player.pause()
               player.currentItem?.cancelPendingSeeks()
               (player.currentItem?.asset as? AVURLAsset)?.cancelLoading()
               let nextItem = AVPlayerItem(url: server.register("q_\(qName).m3u8", m3u8: masterM3U8))
-              var seekDone = false
-              let obs = nextItem.observe(\.status, options: [.new]) { obsItem, _ in
-                  if obsItem.status == .readyToPlay && !seekDone {
-                      seekDone = true
+              var seekIssued = false
+              var seekCompleted = false
+              let obs = nextItem.observe(\.status, options: [.initial, .new]) { obsItem, _ in
+                  if obsItem.status == .readyToPlay && !seekIssued {
+                      seekIssued = true
                       let target = CMTime(seconds: resumeSec, preferredTimescale: 600)
-                      player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                      let tol = CMTime(seconds: 0.15, preferredTimescale: 600)
+                      player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { _ in
+                          seekCompleted = true
                           player.playImmediately(atRate: 1.0)
                       }
                   }
               }
               let swStart = Date()
               player.replaceCurrentItem(with: nextItem)
+              let seekDeadline = Date().addingTimeInterval(6.0)
+              while !seekCompleted && Date() < seekDeadline {
+                  RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+              }
+              precondition(seekCompleted, "Seek did not complete for \(qName)")
               let tPlay = waitPlaying("quality_\(qName)", maxSec: 4.0)
               let elapsedMs = Int(Date().timeIntervalSince(swStart) * 1000)
-              RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+              RunLoop.main.run(until: Date().addingTimeInterval(0.45))
               let tAfter = CMTimeGetSeconds(player.currentTime())
               obs.invalidate()
-              precondition(tAfter > tPlay + 0.15, "Frozen after switching to \(qName)")
-              print(String(format: "VERIFY_B_QUALITY_%@_OK: switched in %dms, resumed=%.2fs -> %.2fs", qName, elapsedMs, tPlay, tAfter))
+              precondition(abs(tPlay - resumeSec) < 1.2, "Seek accuracy off for \(qName): expected ~\(resumeSec), got \(tPlay)")
+              precondition(tAfter > tPlay + 0.15, "Frozen after switching to \(qName): \(tPlay) -> \(tAfter)")
+              print(String(format: "VERIFY_B_QUALITY_%@_OK: switched in %dms, target=%.2fs, resumed=%.2fs -> %.2fs", qName, elapsedMs, resumeSec, tPlay, tAfter))
           }
 
           // Prueba C & D: Swipe Up -> Fullscreen -> Swipe Down / Edge Exit -> Minimize -> Restore Detail -> PiP -> Restore -> PiP X Pause

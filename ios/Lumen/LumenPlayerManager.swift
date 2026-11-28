@@ -59,6 +59,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     private var currentResolvedStream: ResolvedYouTubeStream?
     private var loadedQuality: VideoQuality?
     private var usedDirectFallback = false
+    private var didHandleReadyForItem = false
 
     private var resolveTask: Task<Void, Never>?
     private var loadItemTask: Task<Void, Never>?
@@ -613,7 +614,8 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         artistMeta.value = resolved.author as NSString
         item.externalMetadata = [titleMeta, artistMeta]
 
-        statusObserver = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in
+        didHandleReadyForItem = false
+        statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] observedItem, _ in
             DispatchQueue.main.async {
                 guard let self = self, self.generation == token else { return }
                 if observedItem.status == .failed && !self.usedDirectFallback, let stream = self.currentResolvedStream {
@@ -626,7 +628,8 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
                         showQualityToast: false,
                         forceDirectFallback: true
                     )
-                } else if observedItem.status == .readyToPlay {
+                } else if observedItem.status == .readyToPlay && !self.didHandleReadyForItem {
+                    self.didHandleReadyForItem = true
                     if observedItem.duration.seconds.isFinite && observedItem.duration.seconds > 0 {
                         self.duration = observedItem.duration.seconds
                     }
@@ -634,7 +637,8 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
                     self.updateNowPlayingPlaybackState()
 
                     if let target = seekTo, CMTimeGetSeconds(target) > 0.25 {
-                        self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                        let tol = CMTime(seconds: 0.15, preferredTimescale: 600)
+                        self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
                             DispatchQueue.main.async {
                                 guard let self = self, self.generation == token, shouldPlay, !self.isPausedByUser else { return }
                                 AudioSessionManager.shared.ensureActive()
@@ -656,6 +660,10 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             }
         }
 
+        // When switching quality mid-video, pause before replacing so frame 0:00 never flashes before seek completes
+        if seekTo != nil {
+            player.pause()
+        }
         player.replaceCurrentItem(with: item)
         if #available(iOS 16.0, *) { player.defaultRate = preferredRate }
         pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiPEnabled
