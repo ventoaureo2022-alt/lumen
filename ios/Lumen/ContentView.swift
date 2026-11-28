@@ -16,10 +16,9 @@ struct ContentView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // Native Apple AVPlayer docked cleanly at top 16:9 when watching a video
-                // Gives TRUE automatic iOS PiP on swipe-home + uninterrupted background audio!
+                // Native Apple AVPlayer at top 16:9 (swipe down to minimize to Home without pausing)
                 if model.nativePlayer.isVisible && !model.nativePlayer.isMinimized {
-                    ZStack(alignment: .topTrailing) {
+                    ZStack {
                         NativeAVPlayerView(controller: model.nativePlayer, autoPiP: model.autoPiPEnabled)
                             .aspectRatio(16.0 / 9.0, contentMode: .fit)
                             .background(Color.black)
@@ -34,7 +33,6 @@ struct ContentView: View {
                             .aspectRatio(16.0 / 9.0, contentMode: .fit)
                         }
                     }
-                    // Intuitive YouTube-style swipe-down gesture on the video to minimize without pausing!
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 36)
                             .onEnded { value in
@@ -46,80 +44,56 @@ struct ContentView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
-                // Real YouTube (Home, Google Account, Shorts, Chapters, Comments, Up Next)
+                // Clean full-screen YouTube (Home, Shorts, Subscriptions, Profile)
                 YouTubeWebView(model: model)
                     .ignoresSafeArea(edges: [.horizontal, .bottom])
             }
 
-            // Compact Floating Mini-Player Bar when navigating Back / Home inside Lumen!
-            // Keep AVPlayerView mounted at tiny corner so iOS Auto-PiP STILL fires if user swipes Home!
+            // Compact Mini-Player positioned cleanly ABOVE YouTube's bottom tab bar (zero overlap!)
             if model.nativePlayer.isVisible && model.nativePlayer.isMinimized {
                 VStack {
                     Spacer()
                     miniPlayerBar
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 64)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 68)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            // Subtle Liquid Glass Floating Back (when applicable) + Settings Pill
-            VStack {
-                Spacer()
-                HStack {
-                    if model.canGoBack || (model.nativePlayer.isVisible && !model.nativePlayer.isMinimized) {
-                        Button {
-                            model.goBack()
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 40, height: 40)
-                                .background(.ultraThinMaterial, in: Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                                .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
-                        }
-                        .padding(.leading, 14)
-                        .accessibilityLabel("Atrás")
-                    }
-
+            // Ultra-minimal single Settings button ONLY when idle (zero clutter when watching/minimized)
+            if !model.nativePlayer.isVisible {
+                VStack {
                     Spacer()
-
-                    Button {
-                        showSettings = true
-                    } label: {
-                        HStack(spacing: 5) {
+                    HStack {
+                        Spacer()
+                        Button {
+                            showSettings = true
+                        } label: {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(coralGradient)
-                            if model.sleepRemainingSeconds > 0 {
-                                Text(String(format: "%d:%02d", model.sleepRemainingSeconds / 60, model.sleepRemainingSeconds % 60))
-                                    .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                                    .foregroundColor(.white)
-                            }
+                                .frame(width: 34, height: 34)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
+                                .opacity(0.85)
                         }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, 68)
+                        .accessibilityLabel("Ajustes de Lumen")
                     }
-                    .padding(.trailing, 14)
                 }
-                .padding(.bottom, model.nativePlayer.isMinimized ? 132 : 70)
             }
 
-            // Floating Toast
+            // Subtle Toast (SponsorBlock skips / timer)
             if let toast = model.toastMessage {
                 VStack {
                     Text(toast)
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
                         .padding(.top, 10)
                     Spacer()
                 }
@@ -135,9 +109,8 @@ struct ContentView: View {
 
     private var miniPlayerBar: some View {
         HStack(spacing: 8) {
-            // Ultra-compact live native AVPlayer preview (stays live & auto-PiP ready!)
             NativeAVPlayerView(controller: model.nativePlayer, autoPiP: model.autoPiPEnabled, showControls: false)
-                .frame(width: 72, height: 42)
+                .frame(width: 68, height: 38)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .onTapGesture {
                     model.nativePlayer.expandFromMini()
@@ -163,28 +136,25 @@ struct ContentView: View {
                 model.nativePlayer.togglePlayPause()
             } label: {
                 Image(systemName: model.nativePlayer.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundColor(.white)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
             }
 
             Button {
                 model.nativePlayer.close()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundColor(.white.opacity(0.75))
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .frame(maxWidth: 320)
+        .frame(maxWidth: 310)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
-        )
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
         .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
     }
 }
@@ -198,7 +168,7 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Reproductor nativo Apple (AVPlayer)") {
+                Section("Reproducción") {
                     Toggle("PiP automático al salir de la app", isOn: $model.autoPiPEnabled)
                         .onChange(of: model.autoPiPEnabled) { _ in model.syncConfig() }
 
