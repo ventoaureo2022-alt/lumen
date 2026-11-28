@@ -16,6 +16,7 @@
 
   <link rel="stylesheet" href="/styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
+  <script src="https://www.youtube.com/iframe_api" async></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -40,9 +41,7 @@
           </button>
           <button class="avatar-header-btn" id="headerAccountBtn" aria-label="Cuenta de Google">
             <img id="headerAvatarImg" class="hidden" src="" alt="" />
-            <span id="headerAvatarIcon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-            </span>
+            <span id="headerAvatarIcon" class="header-signin-pill">Entrar</span>
           </button>
         </div>
       </div>
@@ -181,6 +180,19 @@
 
           <!-- Settings Panel (shown when "Ajustes" pill is active) -->
           <div id="settingsPanel" class="settings-stack hidden">
+            <div class="glass-card" style="background:linear-gradient(135deg,rgba(255,94,58,0.14),rgba(255,42,104,0.06));border-color:var(--border-glow);">
+              <h3>Abrir Lumen en Brave (iPhone • 0 anuncios)</h3>
+              <p style="font-size:13px;color:var(--text-secondary);margin:0 0 10px;line-height:1.45;">
+                Al abrir Lumen dentro de <strong>Brave</strong> en iPhone, los Escudos de Brave bloquean todos los anuncios incluso usando el servidor en la nube con tu PC apagado.
+              </p>
+              <a id="openInBraveBtn" href="#" class="coral-btn" style="display:inline-block;text-decoration:none;margin-bottom:8px;">
+                🦁 Abrir ahora en Brave
+              </a>
+              <p style="font-size:12px;color:var(--text-secondary);margin:6px 0 0;line-height:1.45;">
+                <strong>Icono en tu pantalla de inicio:</strong> abre la app <em>Atajos</em> de iPhone → <strong>+</strong> → acción <em>Abrir URLs</em> → pega <code>brave://open-url?url=https://lumen-video.onrender.com</code> → <em>Añadir a pantalla de inicio</em> con el nombre <strong>Lumen</strong>.
+              </p>
+            </div>
+
             <div class="glass-card">
               <h3>Reproducción y experiencia</h3>
               <label class="setting-row">
@@ -305,6 +317,11 @@
       <!-- Media Stage with Double-Tap ±10s Zones -->
       <div class="media-stage" id="mediaStage">
         <video id="videoPlayer" playsinline webkit-playsinline controls preload="auto" x-webkit-airplay="allow"></video>
+
+        <!-- Clean Embedded Fallback Container (used only if cloud IP is blocked before Google sign-in) -->
+        <div class="embed-fallback-stage hidden" id="embedFallbackStage">
+          <div id="ytFallbackMount"></div>
+        </div>
 
         <!-- Double-tap seek feedback overlay -->
         <div class="seek-feedback left hidden" id="seekFeedbackLeft">« 10s</div>

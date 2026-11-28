@@ -46,6 +46,9 @@ let googleLibrary = null;
 let currentVideo = null;
 let currentComments = null;
 let hlsInstance = null;
+let ytEmbedPlayer = null;
+let ytEmbedTicker = null;
+let isEmbedFallback = false;
 let isAudioMode = false;
 let playbackRate = 1;
 let isLooping = false;
@@ -232,7 +235,8 @@ async function openGoogleLoginModal() {
   openModal('Conectar tu cuenta de Google', (body) => {
     body.innerHTML = `
       <p style="font-size:14px;color:var(--text-secondary);margin-top:0;line-height:1.5;">
-        Generando código oficial de Google... Tu contraseña nunca pasa por Lumen: autorizas directamente en <strong>google.com/device</strong>.
+        Solicitando código oficial de dispositivo a Google...<br/>
+        Tu contraseña <strong>nunca</strong> pasa por Lumen: autorizas directamente en <strong>google.com/device</strong>.
       </p>
       <div style="display:flex;justify-content:center;padding:24px 0;"><div class="spinner"></div></div>
     `;
@@ -243,37 +247,7 @@ async function openGoogleLoginModal() {
     state.sessionId = flow.sessionId || state.sessionId;
     saveState();
 
-    openModal('Conectar tu cuenta de Google', (body) => {
-      body.innerHTML = `
-        <p style="font-size:13.5px;color:var(--text-secondary);margin-top:0;line-height:1.5;">
-          1. Copia este código y pulsa <strong>Abrir Google</strong>.<br/>
-          2. Inicia sesión en la página oficial de Google e introduce el código.<br/>
-          3. Vuelve a Lumen: tu feed "Para ti", suscripciones y listas aparecerán automáticamente.
-        </p>
-        <div class="auth-code-box">
-          <div style="font-size:12px;color:var(--text-secondary);font-weight:600;">TU CÓDIGO DE GOOGLE</div>
-          <div class="auth-code-value" id="googleDeviceCode">${escapeHtml(flow.userCode)}</div>
-          <button class="coral-text-btn small" id="copyCodeBtn">📋 Copiar código</button>
-        </div>
-        <a href="${escapeHtml(flow.verificationUrl)}" target="_blank" rel="noopener" class="coral-btn" style="display:block;text-align:center;text-decoration:none;width:100%;margin-bottom:10px;">
-          Abrir google.com/device ↗
-        </a>
-        <div id="authPollStatus" style="text-align:center;font-size:13px;color:var(--text-secondary);padding:6px 0;">
-          Esperando tu confirmación en Google...
-        </div>
-      `;
-
-      $('copyCodeBtn').onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(flow.userCode);
-          showToast('Código copiado: ' + flow.userCode);
-        } catch {
-          showToast('Código: ' + flow.userCode);
-        }
-      };
-    });
-
-    authPollInterval = setInterval(async () => {
+    const checkAuthNow = async () => {
       try {
         const res = await apiJson(`/api/auth/poll/${encodeURIComponent(flow.flowId)}`);
         if (res.status === 'authenticated') {
@@ -283,21 +257,76 @@ async function openGoogleLoginModal() {
           saveState();
           syncAccountUI();
           closeModal();
-          showToast(`✨ ¡Bienvenido, ${res.account?.name || 'Google conectado'}!`);
+          showToast(`✨ ¡Cuenta conectada! ${res.account?.name || ''}`);
+          shortsList = [];
+          shortsPage = 0;
+          googleLibrary = null;
           loadCategoryFeed('forYou');
-          if (currentTab === 'you') loadGoogleLibrary();
+          loadGoogleLibrary();
+          if (currentTab === 'subscriptions') loadSubscriptionsView();
+          if (currentVideo) openVideo(currentVideo.id, currentVideo);
         } else if (res.status === 'error' || res.status === 'expired') {
           clearInterval(authPollInterval);
           const st = $('authPollStatus');
-          if (st) st.textContent = 'Error o código caducado: ' + (res.error || 'inténtalo de nuevo');
+          if (st) st.textContent = 'Código caducado o cancelado. Pulsa reintentar.';
         }
       } catch {
         // retry next tick
       }
-    }, 3000);
+    };
+
+    openModal('Conectar tu cuenta de Google', (body) => {
+      body.innerHTML = `
+        <p style="font-size:13.5px;color:var(--text-secondary);margin-top:0;line-height:1.5;">
+          <strong>Paso 1:</strong> Toca <strong>Copiar y abrir Google</strong>.<br/>
+          <strong>Paso 2:</strong> Inicia sesión en Google, pega el código y pulsa <em>Permitir</em>.<br/>
+          <strong>Paso 3:</strong> Vuelve a Lumen: tu cuenta y tus vídeos se sincronizarán solos.
+        </p>
+        <div class="auth-code-box">
+          <div style="font-size:12px;color:var(--text-secondary);font-weight:600;">TU CÓDIGO DE GOOGLE</div>
+          <div class="auth-code-value" id="googleDeviceCode">${escapeHtml(flow.userCode)}</div>
+          <button class="coral-text-btn small" id="copyCodeBtn">📋 Copiar código</button>
+        </div>
+        <a id="openGoogleDeviceLink" href="${escapeHtml(flow.verificationUrl)}" target="_blank" rel="noopener" class="coral-btn" style="display:block;text-align:center;text-decoration:none;width:100%;margin-bottom:10px;">
+          Copiar código y abrir Google ↗
+        </a>
+        <button class="glass-btn" id="manualCheckAuthBtn" style="width:100%;margin-bottom:8px;">
+          Ya he confirmado en Google — comprobar ahora
+        </button>
+        <div id="authPollStatus" style="text-align:center;font-size:12.5px;color:var(--text-secondary);padding:4px 0;">
+          Esperando confirmación automática de Google...
+        </div>
+      `;
+
+      const copyCode = async () => {
+        try {
+          await navigator.clipboard.writeText(flow.userCode);
+          showToast('Código copiado: ' + flow.userCode);
+        } catch {
+          showToast('Tu código es: ' + flow.userCode);
+        }
+      };
+
+      $('copyCodeBtn').onclick = copyCode;
+      $('openGoogleDeviceLink').onclick = () => { copyCode(); };
+      $('manualCheckAuthBtn').onclick = () => {
+        $('authPollStatus').textContent = 'Comprobando con Google...';
+        checkAuthNow();
+      };
+    });
+
+    authPollInterval = setInterval(checkAuthNow, 3000);
   } catch (err) {
-    closeModal();
-    showToast('No se pudo iniciar la conexión con Google: ' + err.message);
+    openModal('Conectar tu cuenta de Google', (body) => {
+      body.innerHTML = `
+        <p style="font-size:14px;color:var(--text-secondary);margin-top:0;line-height:1.5;">
+          El servidor estaba despertando o hubo un error al pedir el código a Google:<br/>
+          <strong style="color:#ff6961;">${escapeHtml(err.message)}</strong>
+        </p>
+        <button class="coral-btn" id="retryGoogleAuthBtn" style="width:100%;">Reintentar ahora</button>
+      `;
+      $('retryGoogleAuthBtn').onclick = openGoogleLoginModal;
+    });
   }
 }
 
@@ -583,6 +612,7 @@ async function loadShortsFeed(reset = false) {
       const liked = state.favorites.some((f) => f.id === short.id);
       slide.innerHTML = `
         <video class="short-video" playsinline webkit-playsinline loop preload="metadata" poster="${escapeHtml(short.thumbnail)}"></video>
+        <div class="short-play-indicator hidden">▶</div>
         <div class="short-gradient"></div>
         <div class="short-side-actions">
           <button class="short-action-btn ${liked ? 'liked' : ''}" data-act="like">
@@ -620,9 +650,16 @@ async function loadShortsFeed(reset = false) {
       `;
 
       const vidEl = slide.querySelector('.short-video');
+      const playInd = slide.querySelector('.short-play-indicator');
+      vidEl.addEventListener('play', () => playInd?.classList.add('hidden'));
+      vidEl.addEventListener('pause', () => playInd?.classList.remove('hidden'));
       vidEl.onclick = () => {
-        if (vidEl.paused) vidEl.play().catch(() => {});
-        else vidEl.pause();
+        if (vidEl.paused) {
+          vidEl.muted = shortsMuted;
+          vidEl.play().catch(() => { vidEl.muted = true; vidEl.play().catch(() => {}); });
+        } else {
+          vidEl.pause();
+        }
       };
 
       slide.querySelector('.short-author-row').onclick = () => {
@@ -675,8 +712,23 @@ function attachShortStream(slide) {
   if (!videoEl || videoEl.dataset.loaded === '1') return;
   videoEl.dataset.loaded = '1';
   videoEl.muted = shortsMuted;
-  // Direct progressive MP4 starts fastest for vertical Shorts on iPhone!
-  videoEl.src = `/api/stream/${encodeURIComponent(id)}?mode=video`;
+
+  // Automatic fallback to clean vertical nocookie embed if cloud server IP is blocked
+  videoEl.onerror = () => {
+    if (slide.dataset.fallback === '1') return;
+    slide.dataset.fallback = '1';
+    videoEl.classList.add('hidden');
+    slide.querySelector('.short-play-indicator')?.classList.add('hidden');
+    const iframe = document.createElement('iframe');
+    iframe.className = 'short-iframe';
+    iframe.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&mute=${shortsMuted ? 1 : 0}&playsinline=1&loop=1&playlist=${encodeURIComponent(id)}&rel=0&modestbranding=1`;
+    iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+    iframe.allowFullscreen = true;
+    slide.prepend(iframe);
+  };
+
+  const sidParam = state.googleCredentials ? `&sid=${encodeURIComponent(state.sessionId)}` : '';
+  videoEl.src = `/api/stream/${encodeURIComponent(id)}?mode=video${sidParam}`;
   videoEl.load();
 }
 
@@ -1028,8 +1080,23 @@ function destroyHls() {
   if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
 }
 
+function destroyEmbedPlayer() {
+  if (ytEmbedTicker) { clearInterval(ytEmbedTicker); ytEmbedTicker = null; }
+  if (ytEmbedPlayer) {
+    try { ytEmbedPlayer.destroy(); } catch { /* ignore */ }
+    ytEmbedPlayer = null;
+  }
+  isEmbedFallback = false;
+  const stage = $('embedFallbackStage');
+  if (stage) {
+    stage.classList.add('hidden');
+    stage.innerHTML = '<div id="ytFallbackMount"></div>';
+  }
+}
+
 function stopAllMedia() {
   destroyHls();
+  destroyEmbedPlayer();
   const v = $('videoPlayer');
   const a = $('audioPlayer');
   v.pause(); v.removeAttribute('src'); v.innerHTML = ''; v.load();
@@ -1158,9 +1225,14 @@ function renderChapters(chapters, totalDuration) {
 
 function jumpToChapter(ch) {
   if (!ch) return;
-  const media = getActiveMediaEl();
-  media.currentTime = ch.time;
-  media.play().catch(() => {});
+  if (isEmbedFallback && ytEmbedPlayer && typeof ytEmbedPlayer.seekTo === 'function') {
+    ytEmbedPlayer.seekTo(ch.time, true);
+    if (typeof ytEmbedPlayer.playVideo === 'function') ytEmbedPlayer.playVideo();
+  } else {
+    const media = getActiveMediaEl();
+    media.currentTime = ch.time;
+    media.play().catch(() => {});
+  }
   showToast(`⏩ ${ch.title} (${ch.timeText})`, null, null, 1800);
 }
 
@@ -1314,6 +1386,7 @@ async function attachMediaSource(startTime = 0, autoPlay = true) {
   const audioStage = $('audioOnlyStage');
 
   destroyHls();
+  destroyEmbedPlayer();
   videoEl.pause();
   audioEl.pause();
 
@@ -1357,11 +1430,58 @@ async function attachMediaSource(startTime = 0, autoPlay = true) {
   const preferHls = state.settings.quality !== 'progressive' && Boolean(pb.hlsUrl);
   const canNativeHls = videoEl.canPlayType('application/vnd.apple.mpegurl') !== '';
 
+  const startEmbedFallback = () => {
+    destroyHls();
+    destroyEmbedPlayer();
+    isEmbedFallback = true;
+    videoEl.classList.add('hidden');
+    audioStage.classList.add('hidden');
+    const stage = $('embedFallbackStage');
+    stage.classList.remove('hidden');
+    stage.innerHTML = '<div id="ytFallbackMount"></div>';
+    $('playerLoading').classList.add('hidden');
+    $('playerStreamBadge').textContent = 'PLAYER CLOUD';
+
+    if (pb.requiresGoogleAuth) {
+      showToast('Conecta Google para activar HD nativo, PiP y Solo Audio', 'Conectar', openGoogleLoginModal, 5500);
+    }
+
+    if (window.YT && window.YT.Player) {
+      ytEmbedPlayer = new window.YT.Player('ytFallbackMount', {
+        videoId: currentVideo.id,
+        host: 'https://www.youtube-nocookie.com',
+        playerVars: {
+          autoplay: autoPlay ? 1 : 0,
+          playsinline: 1,
+          rel: 0,
+          modestbranding: 1,
+          start: Math.floor(startTime || 0)
+        },
+        events: {
+          onReady: (e) => {
+            if (playbackRate !== 1) e.target.setPlaybackRate(playbackRate);
+            ytEmbedTicker = setInterval(() => {
+              if (!ytEmbedPlayer || typeof ytEmbedPlayer.getCurrentTime !== 'function') return;
+              const t = ytEmbedPlayer.getCurrentTime() || 0;
+              const d = ytEmbedPlayer.getDuration() || currentVideo?.duration || 0;
+              updateActiveChapter(t, d);
+              if (d > 0) $('miniProgressFill').style.width = `${Math.min(100, (t / d) * 100)}%`;
+            }, 800);
+          },
+          onStateChange: (e) => {
+            if (e.data === 0 && state.settings.autoplay && !isLooping) playNextInQueueOrRelated();
+          }
+        }
+      });
+    } else {
+      stage.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(currentVideo.id)}?autoplay=${autoPlay ? 1 : 0}&playsinline=1&rel=0&modestbranding=1&start=${Math.floor(startTime || 0)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`;
+    }
+  };
+
   const startProgressive = () => {
     destroyHls();
     if (!pb.progressiveUrl) {
-      $('playerLoading').classList.add('hidden');
-      showToast('Stream no disponible para este vídeo');
+      startEmbedFallback();
       return;
     }
     $('playerStreamBadge').textContent = pb.progressiveQuality ? `MP4 ${pb.progressiveQuality}` : 'MP4';
@@ -1373,6 +1493,10 @@ async function attachMediaSource(startTime = 0, autoPlay = true) {
       $('playerLoading').classList.add('hidden');
       if (startTime > 0 && Number.isFinite(videoEl.duration) && startTime < videoEl.duration) videoEl.currentTime = startTime;
       if (autoPlay) videoEl.play().catch(() => {});
+    };
+    videoEl.onerror = () => {
+      videoEl.onerror = null;
+      startEmbedFallback();
     };
   };
 
@@ -2026,6 +2150,11 @@ function bindAllEvents() {
     e.target.value = '';
   };
   $('clearHistoryBtn').onclick = () => { state.history = []; saveState(); showToast('Historial local borrado'); };
+
+  const braveBtn = $('openInBraveBtn');
+  if (braveBtn) {
+    braveBtn.href = `brave://open-url?url=${encodeURIComponent(location.origin + location.pathname)}`;
+  }
 
   $('modalCloseBtn').onclick = closeModal;
   $('modalBackdrop').addEventListener('click', (e) => { if (e.target === $('modalBackdrop')) closeModal(); });

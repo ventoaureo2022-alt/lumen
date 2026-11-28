@@ -1,4 +1,4 @@
-const CACHE = 'lumen-shell-v2';
+const CACHE = 'lumen-shell-v3';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
