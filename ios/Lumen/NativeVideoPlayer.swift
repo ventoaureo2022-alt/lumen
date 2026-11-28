@@ -82,7 +82,7 @@ enum VideoQuality: String, CaseIterable, Identifiable {
 
 // MARK: - Self-Healing Loopback HTTP Server (Survives PiP & App Backgrounding)
 
-final class LocalHLSServer {
+final class LocalHLSServer: @unchecked Sendable {
     static let shared = LocalHLSServer()
 
     private let queue = DispatchQueue(label: "com.lumen.local-hls-server", qos: .userInitiated)
@@ -138,12 +138,12 @@ final class LocalHLSServer {
                 case .ready:
                     self.port = newListener.port?.rawValue ?? 0
                     self.isListeningReady = (self.port > 0)
-                case .waiting, .failed, .cancelled:
+                case .waiting:
                     self.isListeningReady = false
-                    if state != .waiting {
-                        self.listener = nil
-                        self.port = 0
-                    }
+                case .failed, .cancelled:
+                    self.isListeningReady = false
+                    self.listener = nil
+                    self.port = 0
                 default:
                     break
                 }
