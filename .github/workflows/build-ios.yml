@@ -191,7 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.4-ios --yes || true
-          gh release create v1.4-ios Lumen.ipa \
-            --title "Lumen iOS v1.4" \
-            --notes "El vídeo nunca se pausa al salir de pantalla completa ni al volver atrás/PiP; gesto deslizar hacia abajo para minimizar y botón flotante Atrás intuitivo."
+          gh release delete v1.5-ios --yes || true
+          gh release create v1.5-ios Lumen.ipa \
+            --title "Lumen iOS v1.5" \
+            --notes "Interfaz limpia y minimalista: eliminados los botones flotantes innecesarios y mini-reproductor colocado limpiamente por encima de la barra inferior de YouTube sin solapamientos."
