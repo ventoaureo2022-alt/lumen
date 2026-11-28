@@ -182,7 +182,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.0-ios --yes || true
-          gh release create v1.0-ios Lumen.ipa \
-            --title "Lumen iOS v1.0" \
-            --notes "App nativa de iOS sin anuncios con inicio de sesión normal en YouTube, PiP, audio con pantalla bloqueada, Shorts y SponsorBlock. Instalar con Sideloadly o SideStore."
+          gh release delete v1.1-ios --yes || true
+          gh release create v1.1-ios Lumen.ipa \
+            --title "Lumen iOS v1.1" \
+            --notes "Proporciones nativas pantalla completa para iPhone Pro Max, diseño Liquid Glass sin doble barra, PiP automático al salir de la app y rendimiento optimizado a 120fps."
