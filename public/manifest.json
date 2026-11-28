@@ -1,0 +1,19 @@
+{
+  "name": "Lumen",
+  "short_name": "Lumen",
+  "description": "YouTube sin anuncios con tu cuenta de Google, Shorts, Capítulos, PiP y audio en segundo plano para iPhone.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#08090E",
+  "theme_color": "#08090E",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

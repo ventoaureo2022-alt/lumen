@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+  <title>Lumen</title>
+
+  <!-- iOS Native PWA Meta Tags -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Lumen" />
+  <meta name="theme-color" content="#08090E" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
+
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Subtle Liquid Glass Warm Ambient Glow -->
+    <div class="ambient-glow" aria-hidden="true"></div>
+
+    <!-- Top Liquid Glass Header -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-inner">
+        <button class="brand-btn" id="brandBtn" aria-label="Lumen Inicio">
+          <img src="/icon.svg" alt="" class="brand-icon" />
+          <span class="brand-name">Lumen</span>
+        </button>
+
+        <div class="topbar-actions">
+          <button class="glass-icon-btn" id="pasteUrlBtn" title="Pegar enlace de YouTube" aria-label="Pegar enlace">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </button>
+          <button class="glass-icon-btn" id="openSearchBtn" title="Buscar" aria-label="Buscar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </button>
+          <button class="avatar-header-btn" id="headerAccountBtn" aria-label="Cuenta de Google">
+            <img id="headerAvatarImg" class="hidden" src="" alt="" />
+            <span id="headerAvatarIcon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Expandable Search Overlay with Full YouTube Filters -->
+      <div class="search-overlay hidden" id="searchOverlay">
+        <form class="search-bar-form" id="searchForm" autocomplete="off">
+          <div class="search-input-wrap">
+            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" id="searchInput" placeholder="Buscar vídeos, Shorts, canales o pegar URL..." enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" />
+            <button type="button" class="clear-search-btn hidden" id="clearSearchBtn" aria-label="Limpiar">✕</button>
+          </div>
+          <button type="button" class="cancel-search-btn" id="cancelSearchBtn">Cancelar</button>
+        </form>
+
+        <div class="search-filters-row">
+          <button type="button" class="filter-pill active" data-search-type="video">Vídeos</button>
+          <button type="button" class="filter-pill" data-search-type="channel">Canales</button>
+          <button type="button" class="filter-pill" data-search-type="playlist">Listas</button>
+          <select id="searchSortSelect" class="glass-mini-select" aria-label="Ordenar por">
+            <option value="relevance">Relevancia</option>
+            <option value="upload_date">Más recientes</option>
+            <option value="view_count">Más vistos</option>
+            <option value="rating">Mejor valorados</option>
+          </select>
+          <select id="searchDurationSelect" class="glass-mini-select" aria-label="Duración">
+            <option value="all">Duración</option>
+            <option value="short">&lt; 4 min</option>
+            <option value="medium">4–20 min</option>
+            <option value="long">&gt; 20 min</option>
+          </select>
+        </div>
+
+        <div class="suggestions-list hidden" id="suggestionsList"></div>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Views -->
+    <main class="main-content" id="mainContent">
+      <!-- TAB 1: INICIO -->
+      <section class="tab-view active" id="view-home">
+        <div class="category-strip" id="categoryStrip">
+          <button class="cat-pill active" data-cat="forYou">Para ti</button>
+          <button class="cat-pill" data-cat="music">Música</button>
+          <button class="cat-pill" data-cat="tech">Tecnología</button>
+          <button class="cat-pill" data-cat="podcasts">Podcasts</button>
+          <button class="cat-pill" data-cat="gaming">Gaming</button>
+          <button class="cat-pill" data-cat="science">Ciencia</button>
+          <button class="cat-pill" data-cat="cinema">Cine</button>
+          <button class="cat-pill" data-cat="sports">Deportes</button>
+          <button class="cat-pill" data-cat="live">En directo</button>
+        </div>
+
+        <!-- Subtle Google Connect Banner (only shown if not signed in & not dismissed) -->
+        <div class="google-banner hidden" id="googleConnectBanner">
+          <div class="google-banner-text">
+            <strong>Conecta tu cuenta de Google</strong>
+            <span>Trae tus vídeos recomendados, suscripciones e historial — 100 % sin anuncios.</span>
+          </div>
+          <div class="google-banner-actions">
+            <button class="coral-btn small" id="bannerConnectBtn">Conectar</button>
+            <button class="icon-close-sm" id="dismissBannerBtn" aria-label="Cerrar">✕</button>
+          </div>
+        </div>
+
+        <div id="searchHeader" class="section-header hidden">
+          <h2 id="searchHeaderTitle">Resultados</h2>
+          <button class="coral-text-btn" id="clearResultsBtn">Volver a Para ti</button>
+        </div>
+
+        <div id="homeGrid" class="video-grid"></div>
+      </section>
+
+      <!-- TAB 2: SHORTS (Full-Screen Vertical Swipe Feed) -->
+      <section class="tab-view shorts-tab-view" id="view-shorts">
+        <div class="shorts-top-overlay">
+          <div class="shorts-brand">
+            <span class="shorts-bolt">⚡</span>
+            <span>Shorts</span>
+          </div>
+          <div class="shorts-top-pills">
+            <button class="shorts-topic-pill active" data-shorts-topic="">Para ti</button>
+            <button class="shorts-topic-pill" data-shorts-topic="tecnologia">Tech</button>
+            <button class="shorts-topic-pill" data-shorts-topic="humor">Humor</button>
+            <button class="shorts-topic-pill" data-shorts-topic="musica">Música</button>
+          </div>
+        </div>
+        <div class="shorts-feed" id="shortsFeed"></div>
+      </section>
+
+      <!-- TAB 3: SUSCRIPCIONES -->
+      <section class="tab-view" id="view-subscriptions">
+        <div class="section-header">
+          <div>
+            <h2>Suscripciones</h2>
+            <div class="section-subtitle" id="subsSubtitle">Tus canales favoritos sin anuncios</div>
+          </div>
+          <button class="coral-text-btn" id="refreshSubsBtn">Actualizar</button>
+        </div>
+        <div id="subsChannelsBar" class="subs-channels-bar"></div>
+        <div id="subsFeedGrid" class="video-grid"></div>
+      </section>
+
+      <!-- TAB 4: TÚ (Cuenta Google, Biblioteca, Cola, Ajustes) -->
+      <section class="tab-view" id="view-you">
+        <div class="you-container">
+          <!-- Google Account Glass Card -->
+          <div class="glass-card account-card" id="accountCard">
+            <div class="account-card-row">
+              <div class="account-avatar-lg" id="accountAvatarLg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </div>
+              <div class="account-meta">
+                <div class="account-name" id="accountName">Sin cuenta de Google</div>
+                <div class="account-handle" id="accountHandle">Conecta tu cuenta para ver tu YouTube real sin anuncios</div>
+              </div>
+            </div>
+            <div class="account-actions">
+              <button class="coral-btn" id="connectGoogleBtn">Conectar cuenta de Google</button>
+              <button class="glass-btn hidden" id="syncGoogleBtn">Sincronizar</button>
+              <button class="danger-glass-btn hidden" id="logoutGoogleBtn">Desconectar</button>
+            </div>
+          </div>
+
+          <!-- Library Pills -->
+          <div class="library-tabs" id="libraryTabs">
+            <button class="cat-pill active" data-lib="history">Historial</button>
+            <button class="cat-pill" data-lib="watchLater">Ver más tarde</button>
+            <button class="cat-pill" data-lib="favorites">Me gusta</button>
+            <button class="cat-pill" data-lib="playlists">Listas</button>
+            <button class="cat-pill" data-lib="queue">Cola (<span id="queueCountBadge">0</span>)</button>
+            <button class="cat-pill" data-lib="settings">Ajustes</button>
+          </div>
+
+          <div id="libraryContent" class="video-grid"></div>
+
+          <!-- Settings Panel (shown when "Ajustes" pill is active) -->
+          <div id="settingsPanel" class="settings-stack hidden">
+            <div class="glass-card">
+              <h3>Reproducción y experiencia</h3>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-label">Tema Oscuro Liquid Glass</div>
+                  <div class="setting-sub">Obsidiana y cristal esmerilado</div>
+                </div>
+                <input type="checkbox" class="ios-switch" id="settingDarkMode" checked />
+              </label>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-label">Reproducción automática</div>
+                  <div class="setting-sub">Sigue con la cola o el siguiente vídeo</div>
+                </div>
+                <input type="checkbox" class="ios-switch" id="settingAutoplay" checked />
+              </label>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-label">Abrir en Solo Audio por defecto</div>
+                  <div class="setting-sub">Ahorra batería y reproduce con pantalla apagada</div>
+                </div>
+                <input type="checkbox" class="ios-switch" id="settingAudioDefault" />
+              </label>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Calidad de vídeo</div>
+                  <div class="setting-sub">HLS HD nativo en iPhone Safari</div>
+                </div>
+                <select id="settingQuality" class="ios-select">
+                  <option value="auto">Auto HD (HLS)</option>
+                  <option value="progressive">Ahorro datos (MP4)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="glass-card">
+              <h3>SponsorBlock (saltos automáticos)</h3>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-label">Saltar patrocinadores</div>
+                  <div class="setting-sub">Omite menciones pagadas dentro del vídeo</div>
+                </div>
+                <input type="checkbox" class="ios-switch" id="settingSbSponsor" checked />
+              </label>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-label">Saltar intros y outros</div>
+                  <div class="setting-sub">Directo al contenido del vídeo</div>
+                </div>
+                <input type="checkbox" class="ios-switch" id="settingSbIntro" checked />
+              </label>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-label">Saltar autopromoción</div>
+                  <div class="setting-sub">Omite recordatorios de suscribirse</div>
+                </div>
+                <input type="checkbox" class="ios-switch" id="settingSbSelfPromo" checked />
+              </label>
+            </div>
+
+            <div class="glass-card">
+              <h3>Copia de seguridad local</h3>
+              <div class="settings-btn-group">
+                <button class="glass-btn" id="newPlaylistBtn">+ Nueva lista</button>
+                <button class="glass-btn" id="exportDataBtn">Exportar JSON</button>
+                <button class="glass-btn" id="importDataBtn">Importar JSON</button>
+                <button class="danger-glass-btn" id="clearHistoryBtn">Borrar historial local</button>
+              </div>
+              <input type="file" id="importFileInput" accept="application/json" class="hidden" />
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Full Channel Sheet (Videos, Shorts, Live, Playlists) -->
+    <div class="sheet-backdrop hidden" id="channelSheet">
+      <div class="sheet-panel">
+        <div class="sheet-header">
+          <button class="glass-icon-btn" id="closeChannelSheet" aria-label="Volver">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <span class="sheet-title" id="channelSheetTitle">Canal</span>
+          <button class="coral-btn small" id="channelSheetSubBtn">Suscribirse</button>
+        </div>
+        <div class="sheet-body" id="channelSheetBody"></div>
+      </div>
+    </div>
+
+    <!-- Full Playlist Sheet -->
+    <div class="sheet-backdrop hidden" id="playlistSheet">
+      <div class="sheet-panel">
+        <div class="sheet-header">
+          <button class="glass-icon-btn" id="closePlaylistSheet" aria-label="Volver">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <span class="sheet-title" id="playlistSheetTitle">Lista</span>
+          <button class="coral-btn small" id="playAllPlaylistBtn">▶ Todo</button>
+        </div>
+        <div class="sheet-body">
+          <div id="playlistSheetVideos" class="video-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FULL-SCREEN LUMEN LIQUID GLASS VIDEO PLAYER -->
+    <div class="player-sheet hidden" id="playerSheet">
+      <div class="player-top-bar">
+        <button class="glass-icon-btn" id="minimizePlayerBtn" aria-label="Minimizar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="player-top-status">
+          <span class="adfree-pill">● Sin anuncios</span>
+          <span class="quality-pill" id="playerStreamBadge">HD</span>
+          <span class="timer-pill hidden" id="sleepTimerBadge"></span>
+        </div>
+        <button class="glass-icon-btn" id="closePlayerBtn" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <!-- Media Stage with Double-Tap ±10s Zones -->
+      <div class="media-stage" id="mediaStage">
+        <video id="videoPlayer" playsinline webkit-playsinline controls preload="auto" x-webkit-airplay="allow"></video>
+
+        <!-- Double-tap seek feedback overlay -->
+        <div class="seek-feedback left hidden" id="seekFeedbackLeft">« 10s</div>
+        <div class="seek-feedback right hidden" id="seekFeedbackRight">10s »</div>
+
+        <!-- Dedicated Audio-Only Background Stage -->
+        <div class="audio-only-stage hidden" id="audioOnlyStage">
+          <div class="audio-bg-blur" id="audioBgBlur"></div>
+          <img class="audio-cover" id="audioCover" src="" alt="" />
+          <div class="audio-mode-caption">🎧 Modo Solo Audio • Sigue sonando con pantalla bloqueada</div>
+          <audio id="audioPlayer" controls preload="auto"></audio>
+        </div>
+
+        <div class="player-loading hidden" id="playerLoading">
+          <div class="spinner"></div>
+          <span>Cargando vídeo sin anuncios...</span>
+        </div>
+      </div>
+
+      <!-- Segmented Chapter Progress Indicator (appears when video has sections/chapters) -->
+      <div class="chapter-progress-bar hidden" id="chapterProgressBar"></div>
+
+      <!-- Liquid Glass Quick Bar right under player (matches Lumen mockup!) -->
+      <div class="player-glass-bar">
+        <button class="glass-pill-btn active-green" id="pipBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor"/></svg>
+          <span>PiP</span>
+        </button>
+        <button class="glass-pill-btn" id="toggleAudioModeBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+          <span>Solo Audio</span>
+        </button>
+        <button class="glass-pill-btn" id="speedBtn">
+          <span id="speedBtnLabel">1x</span>
+        </button>
+        <button class="glass-pill-btn" id="sleepTimerBtn">
+          <span>🌙</span>
+        </button>
+        <button class="glass-pill-btn" id="loopBtn">
+          <span>🔁</span>
+        </button>
+        <button class="glass-pill-btn hidden" id="airplayBtn">
+          <span>AirPlay</span>
+        </button>
+      </div>
+
+      <!-- Scrollable Video Details, Chapters, Comments & Queue -->
+      <div class="player-details-scroll" id="playerDetailsScroll">
+        <div class="video-info-block">
+          <h1 class="player-video-title" id="playerTitle">Cargando...</h1>
+          <div class="player-meta-line" id="playerMetaLine"></div>
+
+          <!-- Active Chapter Indicator Pill -->
+          <button class="current-chapter-banner hidden" id="currentChapterBanner">
+            <span class="chapter-dot"></span>
+            <span id="currentChapterLabel">Sección actual</span>
+            <span class="chapter-chevron">Ver secciones ›</span>
+          </button>
+
+          <!-- Channel Strip + Coral Subscribe Button -->
+          <div class="channel-strip">
+            <div class="channel-strip-left" id="openChannelFromPlayer">
+              <img id="playerChannelAvatar" class="channel-avatar" src="" alt="" />
+              <div class="channel-strip-meta">
+                <div class="channel-name" id="playerChannelName">Canal</div>
+                <div class="channel-subs" id="playerChannelSubs"></div>
+              </div>
+            </div>
+            <button class="coral-btn small" id="playerSubscribeBtn">Suscribirse</button>
+          </div>
+
+          <!-- YouTube Interaction Strip (Like, Dislike, Watch Later, Playlist, Queue, Share) -->
+          <div class="action-strip">
+            <div class="like-dislike-group">
+              <button class="action-chip" id="likeBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>
+                <span id="likeBtnLabel">Me gusta</span>
+              </button>
+              <button class="action-chip" id="dislikeBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>
+                <span id="dislikeBtnLabel"></span>
+              </button>
+            </div>
+            <button class="action-chip" id="watchLaterBtn">🔖 Más tarde</button>
+            <button class="action-chip" id="addToPlaylistBtn">➕ Lista</button>
+            <button class="action-chip" id="addToQueueBtn">⏭ Cola</button>
+            <button class="action-chip" id="shareBtn">↗ Compartir</button>
+          </div>
+
+          <!-- Visual Chapters Carousel (with thumbnails — Lumen signature!) -->
+          <div class="chapters-section hidden" id="chaptersSection">
+            <div class="chapters-header">
+              <span class="mini-section-title">Capítulos / Secciones</span>
+              <span class="chapters-count" id="chaptersCount"></span>
+            </div>
+            <div class="chapters-carousel" id="chaptersCarousel"></div>
+          </div>
+
+          <!-- Comments Preview Card (tap to expand full YouTube comments!) -->
+          <button class="comments-preview-card" id="openCommentsBtn">
+            <div class="comments-preview-top">
+              <strong>Comentarios</strong>
+              <span id="commentsCountLabel">Ver comentarios ›</span>
+            </div>
+            <div class="comments-preview-snippet" id="commentsPreviewSnippet">Toca para leer o escribir comentarios...</div>
+          </button>
+
+          <!-- Expandable Description -->
+          <div class="description-box">
+            <div class="description-text collapsed" id="playerDescription"></div>
+            <button class="coral-text-btn small" id="toggleDescBtn">Mostrar más</button>
+          </div>
+        </div>
+
+        <!-- Up Next & Queue -->
+        <div class="related-section">
+          <div class="related-header">
+            <h3>A continuación</h3>
+            <label class="autoplay-mini">
+              <span>Autoplay</span>
+              <input type="checkbox" class="ios-switch small" id="playerAutoplayToggle" checked />
+            </label>
+          </div>
+          <div id="relatedList" class="related-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating Liquid Glass Mini-Player -->
+    <div class="mini-player hidden" id="miniPlayer">
+      <div class="mini-player-main" id="expandMiniPlayer">
+        <img id="miniThumb" class="mini-thumb" src="" alt="" />
+        <div class="mini-info">
+          <div class="mini-title" id="miniTitle"></div>
+          <div class="mini-author" id="miniAuthor"></div>
+        </div>
+      </div>
+      <div class="mini-controls">
+        <button class="glass-icon-btn sm" id="miniPlayPauseBtn" aria-label="Play o pausa">
+          <svg id="miniPlayIcon" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        </button>
+        <button class="glass-icon-btn sm" id="miniCloseBtn" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="mini-progress-bar"><div class="mini-progress-fill" id="miniProgressFill"></div></div>
+    </div>
+
+    <!-- Floating Liquid Glass Pill Tab Bar (Lumen Signature!) -->
+    <nav class="floating-tabbar-wrap" id="tabbarWrap" aria-label="Navegación principal">
+      <div class="floating-tabbar">
+        <button class="tab-btn active" data-tab="home">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+          <span>Inicio</span>
+        </button>
+        <button class="tab-btn" data-tab="shorts">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>Shorts</span>
+        </button>
+        <button class="tab-btn" data-tab="subscriptions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><line x1="7" y1="4" x2="17" y2="4"/><polygon points="10 12 15 14.5 10 17 10 12" fill="currentColor"/></svg>
+          <span>Suscrip.</span>
+        </button>
+        <button class="tab-btn" data-tab="you">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span>Tú</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Bottom Sheet Modal (Google Auth, Comments, Chapters List, Speed, Timer, Playlists, Paste URL) -->
+    <div class="modal-backdrop hidden" id="modalBackdrop">
+      <div class="modal-sheet" id="modalSheet">
+        <div class="modal-handle"></div>
+        <div class="modal-header">
+          <h3 id="modalTitle">Opciones</h3>
+          <button class="coral-text-btn" id="modalCloseBtn">Cerrar</button>
+        </div>
+        <div class="modal-body" id="modalBody"></div>
+      </div>
+    </div>
+
+    <!-- Floating Glass Toasts -->
+    <div class="toast-container" id="toastContainer"></div>
+  </div>
+</body>
+</html>
