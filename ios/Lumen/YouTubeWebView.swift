@@ -7,12 +7,23 @@ final class LumenWebModel: ObservableObject {
     @Published var canGoBack = false
     @Published var toastMessage: String?
     @Published var sleepRemainingSeconds: Int = 0
+    @Published var showSettingsSheet = false
 
     @AppStorage("adBlockEnabled") var adBlockEnabled = true
     @AppStorage("backgroundAudioEnabled") var backgroundAudioEnabled = true
     @AppStorage("autoPiPEnabled") var autoPiPEnabled = true
     @AppStorage("sponsorBlockEnabled") var sponsorBlockEnabled = true
     @AppStorage("playbackRate") var playbackRate = 1.0
+    @AppStorage("preferredVideoQuality") var preferredQualityRaw = VideoQuality.p720.rawValue
+
+    var preferredQuality: VideoQuality {
+        get { VideoQuality(rawValue: preferredQualityRaw) ?? .p720 }
+        set {
+            preferredQualityRaw = newValue.rawValue
+            nativePlayer.selectQuality(newValue)
+            objectWillChange.send()
+        }
+    }
 
     let nativePlayer = NativePlayerController()
     weak var webView: WKWebView?
@@ -22,6 +33,9 @@ final class LumenWebModel: ObservableObject {
     private var playerCancellable: AnyCancellable?
 
     init() {
+        nativePlayer.selectedQuality = VideoQuality(rawValue: preferredQualityRaw) ?? .p720
+        nativePlayer.activeQualityBadge = nativePlayer.selectedQuality.shortBadge
+
         playerCancellable = nativePlayer.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async {
                 self?.objectWillChange.send()
@@ -30,8 +44,20 @@ final class LumenWebModel: ObservableObject {
         nativePlayer.onToast = { [weak self] msg in
             self?.showToast(msg)
         }
-        nativePlayer.onWebPlayerVisibilityChange = { [weak self] active in
-            self?.setWebNativePlayerFlag(active)
+        nativePlayer.onWebPlayerVisibilityChange = { [weak self] expandedActive in
+            self?.syncWebAudioGuard(expandedActive: expandedActive)
+        }
+        nativePlayer.onPlaybackStateChanged = { [weak self] _ in
+            guard let self = self else { return }
+            self.syncWebAudioGuard(expandedActive: self.nativePlayer.isVisible && !self.nativePlayer.isMinimized)
+        }
+        nativePlayer.onHistoryPing = { [weak self] videoId, currentTime, duration, isInitial in
+            self?.reportHistoryToWebView(
+                videoId: videoId,
+                currentTime: currentTime,
+                duration: duration,
+                isInitial: isInitial
+            )
         }
     }
 
@@ -47,17 +73,46 @@ final class LumenWebModel: ObservableObject {
                 }
             }
             self.toastTask = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: item)
         }
     }
 
-    func setWebNativePlayerFlag(_ active: Bool) {
+    /// Tells the WebView whether the expanded native player replaces `#player-container-id`
+    /// AND whether ANY native playback (expanded, mini-player, or PiP) is active so Home feed
+    /// autoplay previews are strictly muted/paused (zero dual audio).
+    func syncWebAudioGuard(expandedActive: Bool) {
+        let audioBlocking = nativePlayer.isVisible || nativePlayer.isPiPActive || nativePlayer.isPlaying
         DispatchQueue.main.async {
-            self.webView?.evaluateJavaScript(
-                "window.__lumenSetNativePlayerActive && window.__lumenSetNativePlayerActive(\(active ? "true" : "false"));",
-                completionHandler: nil
-            )
+            let js = "window.__lumenSetNativePlayerActive && window.__lumenSetNativePlayerActive(\(expandedActive ? "true" : "false"), \(audioBlocking ? "true" : "false"));"
+            self.webView?.evaluateJavaScript(js, completionHandler: nil)
         }
+    }
+
+    private func reportHistoryToWebView(videoId: String, currentTime: Double, duration: Double, isInitial: Bool) {
+        let safeTitle = jsonEscaped(nativePlayer.currentTitle)
+        let safeAuthor = jsonEscaped(nativePlayer.currentAuthor)
+        let js = """
+        window.__lumenReportHistory && window.__lumenReportHistory(
+          \(jsonEscaped(videoId)),
+          \(String(format: "%.2f", currentTime)),
+          \(String(format: "%.2f", duration)),
+          \(isInitial ? "true" : "false"),
+          \(safeTitle),
+          \(safeAuthor)
+        );
+        """
+        DispatchQueue.main.async {
+            self.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func jsonEscaped(_ value: String) -> String {
+        if let data = try? JSONSerialization.data(withJSONObject: [value]),
+           let arrStr = String(data: data, encoding: .utf8),
+           arrStr.count >= 2 {
+            return String(arrStr.dropFirst().dropLast())
+        }
+        return "\"\""
     }
 
     func handleWatchVideo(_ videoId: String) {
@@ -65,26 +120,28 @@ final class LumenWebModel: ObservableObject {
             videoId: videoId,
             autoPiP: autoPiPEnabled,
             sponsorBlock: sponsorBlockEnabled,
-            playbackRate: playbackRate
+            playbackRate: playbackRate,
+            preferredQuality: preferredQuality
         )
+        syncWebAudioGuard(expandedActive: true)
     }
 
     func handleLeaveWatch() {
-        // Keep video playing seamlessly in compact mini-player while browsing Home / Back!
         if nativePlayer.isVisible {
             nativePlayer.minimizeForBrowsing()
         }
+        syncWebAudioGuard(expandedActive: false)
     }
 
     func handleEnterShorts() {
-        // If user was watching a full video and swiped back accidentally onto /shorts, redirect cleanly to Home & KEEP playing!
         if nativePlayer.isVisible && !nativePlayer.isMinimized {
             minimizeToHome()
             return
         }
-        // Only pause watch video when user intentionally tapped Shorts tab while already minimized
         if nativePlayer.isVisible && nativePlayer.isMinimized {
+            // Stop mini-player audio cleanly when user intentionally enters Shorts -> zero dual audio
             nativePlayer.pause()
+            syncWebAudioGuard(expandedActive: false)
         }
     }
 
@@ -92,7 +149,8 @@ final class LumenWebModel: ObservableObject {
         nativePlayer.updateConfig(
             sponsorBlock: sponsorBlockEnabled,
             playbackRate: playbackRate,
-            autoPiP: autoPiPEnabled
+            autoPiP: autoPiPEnabled,
+            preferredQuality: preferredQuality
         )
         let js = """
         if (window.__lumenConfig) {
@@ -121,10 +179,12 @@ final class LumenWebModel: ObservableObject {
     func minimizeToHome() {
         nativePlayer.minimizeForBrowsing()
         goHomeInstant()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            self.syncWebAudioGuard(expandedActive: false)
+        }
     }
 
     func goBack() {
-        // When watching a video, going back minimizes it into the live mini-player and jumps straight to Home!
         if nativePlayer.isVisible && !nativePlayer.isMinimized {
             minimizeToHome()
             return
@@ -207,11 +267,14 @@ struct YouTubeWebView: UIViewRepresentable {
         webView.customUserAgent = Self.safariMobileUA
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        // Native iOS interactive edge-swipe back/forward gesture
         webView.allowsBackForwardNavigationGestures = true
-        webView.scrollView.contentInsetAdjustmentBehavior = .automatic
+        // Strict Safe Area control: SwiftUI frames the WebView strictly below the Dynamic Island shield
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = true
         webView.backgroundColor = UIColor(red: 0.031, green: 0.035, blue: 0.055, alpha: 1.0)
         webView.scrollView.backgroundColor = webView.backgroundColor
+        webView.scrollView.indicatorStyle = .white
 
         let refresh = UIRefreshControl()
         refresh.tintColor = UIColor(red: 1.0, green: 0.37, blue: 0.23, alpha: 1.0)
@@ -221,7 +284,7 @@ struct YouTubeWebView: UIViewRepresentable {
         model.webView = webView
 
         WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "LumenYouTubeAdBlockerV3",
+            forIdentifier: "LumenYouTubeAdBlockerV4",
             encodedContentRuleList: AdBlockEngine.contentBlockerJSON
         ) { ruleList, _ in
             DispatchQueue.main.async {
@@ -268,6 +331,8 @@ struct YouTubeWebView: UIViewRepresentable {
                     self.model.handleLeaveWatch()
                 case "enterShorts":
                     self.model.handleEnterShorts()
+                case "openSettings":
+                    self.model.showSettingsSheet = true
                 case "seek":
                     if let sec = body["seconds"] as? Double {
                         self.model.nativePlayer.seek(to: sec)
@@ -288,9 +353,8 @@ struct YouTubeWebView: UIViewRepresentable {
             DispatchQueue.main.async {
                 self.model.canGoBack = webView.canGoBack
                 self.model.syncConfig()
-                if self.model.nativePlayer.isVisible && !self.model.nativePlayer.isMinimized {
-                    self.model.setWebNativePlayerFlag(true)
-                }
+                let expanded = self.model.nativePlayer.isVisible && !self.model.nativePlayer.isMinimized
+                self.model.syncWebAudioGuard(expandedActive: expanded)
             }
         }
 

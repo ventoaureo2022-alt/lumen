@@ -191,7 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.6-ios --yes || true
-          gh release create v1.6-ios Lumen.ipa \
-            --title "Lumen iOS v1.6" \
-            --notes "Un único AVPlayer persistente (cero pausas aleatorias), interfaz ultra-limpia sin botones de más ni solapamientos, y gesto atrás directo al Inicio sin volver a Shorts."
+          gh release delete v1.7-ios --yes || true
+          gh release create v1.7-ios Lumen.ipa \
+            --title "Lumen iOS v1.7" \
+            --notes "Optimización completa para iPhone 18 Pro Max: Safe Areas estrictas bajo Dynamic Island, selector de calidad nativo 720p HD H.264/HEVC por defecto (360p/480p/720p/1080p/Auto) con buffer 18s, WatchPage sin hueco negro ni chips flotantes, títulos 2 líneas y '...más' limpio, cero FAB rojo, cero doble audio, sincronización de historial en tiempo real en 'Tú', Shorts con overlay persistente y precarga, y gestos fluidos 120 Hz."

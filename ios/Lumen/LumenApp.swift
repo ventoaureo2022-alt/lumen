@@ -6,7 +6,7 @@ struct LumenApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        configureAudioSession()
+        AudioSessionManager.shared.configureIfNeeded()
     }
 
     var body: some Scene {
@@ -15,19 +15,41 @@ struct LumenApp: App {
                 .preferredColorScheme(.dark)
         }
         .onChange(of: scenePhase) { newPhase in
-            if newPhase == .background || newPhase == .active || newPhase == .inactive {
-                configureAudioSession()
+            // Avoid re-calling setCategory on every phase transition (which causes micro-cuts).
+            // Only ensure the session remains active when becoming active or entering background.
+            if newPhase == .active || newPhase == .background {
+                AudioSessionManager.shared.ensureActive()
             }
         }
     }
+}
 
-    private func configureAudioSession() {
+final class AudioSessionManager {
+    static let shared = AudioSessionManager()
+
+    private var isConfigured = false
+
+    private init() {}
+
+    func configureIfNeeded() {
         let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .moviePlayback, options: [])
-            try session.setActive(true)
-        } catch {
-            // Will retry automatically when media starts
+        if !isConfigured || session.category != .playback {
+            do {
+                try session.setCategory(.playback, mode: .moviePlayback, options: [])
+                isConfigured = true
+            } catch {
+                // Retry on next playback activation
+            }
         }
+        ensureActive()
+    }
+
+    func ensureActive() {
+        let session = AVAudioSession.sharedInstance()
+        if !isConfigured {
+            try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+            isConfigured = true
+        }
+        try? session.setActive(true, options: [])
     }
 }
