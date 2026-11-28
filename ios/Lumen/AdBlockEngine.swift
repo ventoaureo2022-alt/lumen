@@ -1,9 +1,9 @@
 import Foundation
 
 enum AdBlockEngine {
-    /// WebKit-native content blocker rules (zero JS overhead).
-    /// NOTE: /ptracking, /api/stats/playback, and /api/stats/watchtime are intentionally NOT blocked
-    /// so YouTube watch history synchronizes in real time to the "Tú" tab.
+    /// WebKit-native content blocker rules (zero JS overhead, blocks ads & trackers before network load).
+    /// NOTE: /ptracking, /api/stats/playback, and /api/stats/watchtime remain allowed
+    /// so YouTube watch history synchronizes in real time to the "Perfil" tab.
     static let contentBlockerJSON: String = """
     [
       {
@@ -19,6 +19,18 @@ enum AdBlockEngine {
         "action": { "type": "block" }
       },
       {
+        "trigger": { "url-filter": ".*adservice\\\\.google\\\\..*" },
+        "action": { "type": "block" }
+      },
+      {
+        "trigger": { "url-filter": ".*google-analytics\\\\.com.*" },
+        "action": { "type": "block" }
+      },
+      {
+        "trigger": { "url-filter": ".*googletagmanager\\\\.com.*" },
+        "action": { "type": "block" }
+      },
+      {
         "trigger": { "url-filter": ".*youtube\\\\.com/pagead/.*" },
         "action": { "type": "block" }
       },
@@ -27,11 +39,23 @@ enum AdBlockEngine {
         "action": { "type": "block" }
       },
       {
+        "trigger": { "url-filter": ".*youtube\\\\.com/api/stats/atr.*" },
+        "action": { "type": "block" }
+      },
+      {
         "trigger": { "url-filter": ".*youtube\\\\.com/get_midroll_.*" },
         "action": { "type": "block" }
       },
       {
+        "trigger": { "url-filter": ".*youtube\\\\.com/pcs/activeview.*" },
+        "action": { "type": "block" }
+      },
+      {
         "trigger": { "url-filter": ".*youtube\\\\.com/youtubei/v1/log_event.*" },
+        "action": { "type": "block" }
+      },
+      {
+        "trigger": { "url-filter": ".*play\\\\.google\\\\.com/log.*" },
         "action": { "type": "block" }
       }
     ]
@@ -39,10 +63,12 @@ enum AdBlockEngine {
 
     static func buildInjectionScript(
         adBlockEnabled: Bool,
-        backgroundAudioEnabled: Bool
+        backgroundAudioEnabled: Bool,
+        preferredQuality: VideoQuality = .p720
     ) -> String {
         let adFlag = adBlockEnabled ? "true" : "false"
         let bgFlag = backgroundAudioEnabled ? "true" : "false"
+        let qRaw = preferredQuality.rawValue
 
         return """
         (function() {
@@ -50,9 +76,31 @@ enum AdBlockEngine {
           const host = (location.hostname || '').toLowerCase();
           if (!/(^|\\.)youtube\\.com$/.test(host) || host.startsWith('consent.')) return;
           window.__lumenInjected = true;
+
+          const QUALITY_MAP = {
+            '360p':  { token: 'medium',  height: 360 },
+            '480p':  { token: 'large',   height: 480 },
+            '720p':  { token: 'hd720',   height: 720 },
+            '1080p': { token: 'hd1080',  height: 1080 },
+            'auto':  { token: 'default', height: 720 }
+          };
+
+          const TOKEN_TO_BADGE = {
+            'tiny': '144p',
+            'small': '240p',
+            'medium': '360p',
+            'large': '480p',
+            'hd720': '720p',
+            'hd1080': '1080p',
+            'hd1440': '1440p',
+            'hd2160': '2160p',
+            'highres': '2160p'
+          };
+
           window.__lumenConfig = {
             adBlock: \(adFlag),
             bgAudio: \(bgFlag),
+            preferredQuality: '\(qRaw)',
             nativePlayerActive: false,
             nativeAudioBlocking: false,
             isShorts: false
@@ -60,7 +108,8 @@ enum AdBlockEngine {
 
           const trackingMap = new Map();
           const RECENT_HISTORY_KEY = '__lumen_recent_history_v1';
-          let historyDirtyForYouTab = false;
+          let historyDirtyForProfileTab = false;
+          let shortsRafId = 0;
 
           function send(payload) {
             try {
@@ -68,16 +117,47 @@ enum AdBlockEngine {
             } catch (e) {}
           }
 
-          // 1. Default Web/Shorts player to 720p & prefer hardware H.264/HEVC over software VP9/AV1
-          try {
-            const exp = Date.now() + 30 * 24 * 3600 * 1000;
-            const qPayload = JSON.stringify({
-              data: JSON.stringify({ quality: 720, previousQuality: 720 }),
-              expiration: exp,
-              creation: Date.now()
-            });
-            localStorage.setItem('yt-player-quality', qPayload);
-          } catch (e) {}
+          // 1. Preconnect / DNS-prefetch critical origins for instant video & thumbnail startup
+          function injectResourceHints() {
+            const head = document.head || document.documentElement;
+            if (!head || document.getElementById('lumen-hints')) return;
+            const frag = document.createDocumentFragment();
+            const marker = document.createElement('meta');
+            marker.id = 'lumen-hints';
+            frag.appendChild(marker);
+            const origins = [
+              'https://i.ytimg.com',
+              'https://manifest.googlevideo.com',
+              'https://www.youtube.com',
+              'https://sponsor.ajay.app'
+            ];
+            for (const href of origins) {
+              const p = document.createElement('link');
+              p.rel = 'preconnect';
+              p.href = href;
+              p.crossOrigin = 'anonymous';
+              frag.appendChild(p);
+              const d = document.createElement('link');
+              d.rel = 'dns-prefetch';
+              d.href = href;
+              frag.appendChild(d);
+            }
+            head.appendChild(frag);
+          }
+
+          // 2. Persist preferred quality & prefer hardware H.264/HEVC over software VP9/AV1
+          function persistQualityStorage(qRaw) {
+            try {
+              const qInfo = QUALITY_MAP[qRaw] || QUALITY_MAP['720p'];
+              const exp = Date.now() + 30 * 24 * 3600 * 1000;
+              localStorage.setItem('yt-player-quality', JSON.stringify({
+                data: JSON.stringify({ quality: qInfo.height, previousQuality: qInfo.height }),
+                expiration: exp,
+                creation: Date.now()
+              }));
+            } catch (e) {}
+          }
+          persistQualityStorage(window.__lumenConfig.preferredQuality);
 
           try {
             if (window.MediaSource && typeof window.MediaSource.isTypeSupported === 'function') {
@@ -94,7 +174,103 @@ enum AdBlockEngine {
             }
           } catch (e) {}
 
-          // 2. Background playback visibility protection
+          // 3. movie_player API interception (setPlaybackQualityRange & setPlaybackQuality)
+          // Forces chosen quality on start & hot-switches without ever getting stuck at 360p
+          function resolveTargetToken(mp, qRaw) {
+            const desired = (QUALITY_MAP[qRaw] || QUALITY_MAP['720p']).token;
+            if (desired === 'default') return 'default';
+            if (!mp || typeof mp.getAvailableQualityLevels !== 'function') return desired;
+            const avail = mp.getAvailableQualityLevels() || [];
+            if (!avail.length) return desired;
+            if (avail.includes(desired)) return desired;
+            const order = ['hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+            const idx = order.indexOf(desired);
+            if (idx >= 0) {
+              for (let i = idx; i < order.length; i++) {
+                if (avail.includes(order[i])) return order[i];
+              }
+              for (let i = idx - 1; i >= 0; i--) {
+                if (avail.includes(order[i])) return order[i];
+              }
+            }
+            return avail[0];
+          }
+
+          function reportActualWebQuality(mp) {
+            try {
+              let label = '';
+              let height = 0;
+              const v = document.querySelector('video');
+              if (v && v.videoHeight > 60) {
+                height = v.videoHeight;
+                if (height < 200) label = '144p';
+                else if (height < 300) label = '240p';
+                else if (height < 420) label = '360p';
+                else if (height < 600) label = '480p';
+                else if (height < 900) label = '720p';
+                else if (height < 1260) label = '1080p';
+                else if (height < 1800) label = '1440p';
+                else label = '2160p';
+              } else if (mp && typeof mp.getPlaybackQuality === 'function') {
+                const cur = mp.getPlaybackQuality();
+                if (cur && TOKEN_TO_BADGE[cur]) label = TOKEN_TO_BADGE[cur];
+              }
+              if (label) {
+                send({ type: 'webActualQuality', label, height });
+              }
+            } catch (e) {}
+          }
+
+          function applyMoviePlayerQuality(qRaw) {
+            const qualityKey = qRaw || window.__lumenConfig.preferredQuality || '720p';
+            persistQualityStorage(qualityKey);
+            try {
+              const mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+              if (!mp) return;
+              const target = resolveTargetToken(mp, qualityKey);
+              if (typeof mp.setPlaybackQualityRange === 'function') {
+                if (target === 'default') {
+                  mp.setPlaybackQualityRange('hd720', 'hd1080');
+                } else {
+                  mp.setPlaybackQualityRange(target, target);
+                }
+              }
+              if (typeof mp.setPlaybackQuality === 'function' && target !== 'default') {
+                mp.setPlaybackQuality(target);
+              }
+              if (!mp.__lumenQualityHooked && typeof mp.addEventListener === 'function') {
+                mp.__lumenQualityHooked = true;
+                const enforce = () => {
+                  const pref = window.__lumenConfig.preferredQuality || '720p';
+                  const t = resolveTargetToken(mp, pref);
+                  const cur = typeof mp.getPlaybackQuality === 'function' ? mp.getPlaybackQuality() : '';
+                  if (t !== 'default' && cur && cur !== t) {
+                    try {
+                      if (typeof mp.setPlaybackQualityRange === 'function') mp.setPlaybackQualityRange(t, t);
+                      if (typeof mp.setPlaybackQuality === 'function') mp.setPlaybackQuality(t);
+                    } catch (err) {}
+                  }
+                  reportActualWebQuality(mp);
+                };
+                mp.addEventListener('onStateChange', function(state) {
+                  if (state === 1 || state === 3) {
+                    setTimeout(enforce, 150);
+                  }
+                });
+                mp.addEventListener('onPlaybackQualityChange', function() {
+                  setTimeout(enforce, 200);
+                });
+              }
+              reportActualWebQuality(mp);
+            } catch (e) {}
+          }
+
+          window.__lumenSetPreferredQuality = function(qRaw) {
+            window.__lumenConfig.preferredQuality = qRaw || '720p';
+            applyMoviePlayerQuality(window.__lumenConfig.preferredQuality);
+          };
+
+          // 4. Background playback visibility protection
           try {
             Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
             Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
@@ -106,7 +282,7 @@ enum AdBlockEngine {
             }, true);
           } catch (e) {}
 
-          // 3. Ad stripping + capture playbackTracking URLs for real-time YouTube watch history
+          // 5. Ad stripping + capture playbackTracking URLs for real-time watch history
           function captureTracking(json) {
             try {
               if (!json || typeof json !== 'object') return;
@@ -159,7 +335,6 @@ enum AdBlockEngine {
             return resp;
           };
 
-          // Also inspect SSR ytInitialPlayerResponse once available
           function inspectInitialPlayer() {
             try {
               if (window.ytInitialPlayerResponse) {
@@ -168,76 +343,87 @@ enum AdBlockEngine {
             } catch (e) {}
           }
 
-          // 4. Master CSS Layer (Safe Areas, WatchPage layout, 2-line title, clean ...más, Shorts overlay, AdBlock)
+          // 6. Master CSS Layer:
+          //    - Zero YouTube visual branding (hides YouTube/Premium topbar & classic pivot bar)
+          //    - WatchPage + Comments panel flush under native player (zero black gap, full bottom scroll)
+          //    - Display Zoom & Safe Area responsive spacing via --lumen-safe-bottom / --lumen-dock-inset
+          //    - 3-layer Shorts stack lifted cleanly above Liquid Glass floating dock
           function injectCSS() {
             if (document.getElementById('lumen-style')) return;
             const style = document.createElement('style');
             style.id = 'lumen-style';
             style.textContent = `
               :root {
+                color-scheme: dark !important;
                 --lumen-bg: #08090e;
                 --lumen-safe-bottom: env(safe-area-inset-bottom, 0px);
+                --lumen-dock-inset: 92px;
               }
 
-              html, body, ytm-app, .page-container {
+              html, body, ytm-app, #app, .page-container {
                 background-color: #08090e !important;
+                color: #f4f6fb;
                 -webkit-text-size-adjust: 100% !important;
                 overflow-x: hidden !important;
               }
 
-              /* Liquid Glass top & bottom bars */
+              /* ==============================================================
+                 ZERO YOUTUBE VISUAL IDENTITY
+                 Hide YouTube/Premium top header, logos, and classic bottom bar
+                 (Replaced by Lumen Native SwiftUI Liquid Glass TopBar & Dock)
+                 ============================================================== */
               ytm-mobile-topbar-renderer,
+              #header-bar,
               .mobile-topbar-header,
-              ytm-pivot-bar-renderer {
-                background: rgba(14, 15, 22, 0.84) !important;
-                backdrop-filter: blur(24px) saturate(180%) !important;
-                -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
-                border-color: rgba(255, 255, 255, 0.08) !important;
-              }
-
-              ytm-pivot-bar-renderer {
-                padding-bottom: var(--lumen-safe-bottom) !important;
-                box-sizing: content-box !important;
-                z-index: 60 !important;
-              }
-
-              /* Hide "Abrir app" / "Open app" pill in topbar so header stays clean */
-              ytm-mobile-topbar-renderer a[href*="apps.apple.com"],
-              ytm-mobile-topbar-renderer a[href*="intent:"],
-              ytm-mobile-topbar-renderer .open-app-button,
-              .ytm-open-app-button,
-              ytm-mobile-topbar-renderer a.ytSpecButtonShapeNextOutline {
+              .mobile-topbar-header-background,
+              ytm-home-logo,
+              #home-icon,
+              ytm-topbar-logo-renderer,
+              ytm-pivot-bar-renderer,
+              .pivot-bar-placeholder,
+              .yt-spec-icon-shape svg[viewBox="0 0 90 20"],
+              ytm-browse .search-bar-logo,
+              ytm-browse [aria-label="YouTube"],
+              ytm-browse [aria-label*="YouTube Premium"] {
                 display: none !important;
+                height: 0 !important;
+                min-height: 0 !important;
+                max-height: 0 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                overflow: hidden !important;
+                visibility: hidden !important;
+                pointer-events: none !important;
               }
 
-              /* Non-floating native-looking Lumen Settings gear inside YouTube topbar */
-              #lumen-topbar-settings-btn {
-                display: inline-flex !important;
-                align-items: center;
-                justify-content: center;
-                width: 36px;
-                height: 36px;
-                border-radius: 50%;
-                border: none;
-                background: rgba(255, 255, 255, 0.08);
-                color: rgba(255, 255, 255, 0.92);
-                margin-right: 4px;
-                padding: 0;
-                cursor: pointer;
-                flex-shrink: 0;
-                -webkit-tap-highlight-color: transparent;
-              }
-              #lumen-topbar-settings-btn:active {
-                transform: scale(0.92);
-                background: rgba(255, 94, 58, 0.25);
-              }
-              body.page-shorts #lumen-topbar-settings-btn,
-              html.lumen-shorts-route #lumen-topbar-settings-btn,
-              html.lumen-native-active #lumen-topbar-settings-btn {
-                display: none !important;
+              /* Remove YouTube's hardcoded 48px header offset & 48px pivot bar offset */
+              ytm-app,
+              ytm-app#app,
+              .page-container,
+              ytm-browse {
+                padding-top: 0 !important;
+                margin-top: 0 !important;
               }
 
-              /* Rounded Liquid Glass thumbnails */
+              /* Ensure sticky filter chips on Home / Subscriptions sit cleanly at top=0 */
+              ytm-browse ytm-feed-filter-chip-bar-renderer,
+              ytm-browse .feed-filter-chip-bar-renderer,
+              ytm-browse .chip-bar-container {
+                top: 0 !important;
+                background: rgba(8, 9, 14, 0.92) !important;
+                backdrop-filter: blur(18px) !important;
+                -webkit-backdrop-filter: blur(18px) !important;
+              }
+
+              /* Bottom clearance so feed cards never hide behind Liquid Glass Dock / Mini-player */
+              html:not(.lumen-shorts-route):not(.lumen-native-active) ytm-browse,
+              html:not(.lumen-shorts-route):not(.lumen-native-active) ytm-search,
+              html:not(.lumen-shorts-route):not(.lumen-native-active) .page-container {
+                padding-bottom: calc(var(--lumen-dock-inset, 92px) + 18px) !important;
+                box-sizing: border-box !important;
+              }
+
+              /* Rounded Liquid Glass card thumbnails */
               .media-item-thumbnail-container,
               ytm-thumbnail-cover,
               .video-thumbnail-container-large {
@@ -246,16 +432,13 @@ enum AdBlockEngine {
               }
 
               /* ==============================================================
-                 WATCH PAGE: Eliminate dead black gap when Native Player is active
+                 WATCH PAGE: Eliminate dead black gap under Native Player
                  ============================================================== */
               html.lumen-native-active #player-container-id,
               html.lumen-native-active .player-container,
               html.lumen-native-active .player-size,
               html.lumen-native-active .player-placeholder,
-              html.lumen-native-active ytm-player-microformat-renderer,
-              html.lumen-native-active ytm-mobile-topbar-renderer,
-              html.lumen-native-active #header-bar,
-              html.lumen-native-active .mobile-topbar-header-background {
+              html.lumen-native-active ytm-player-microformat-renderer {
                 display: none !important;
                 height: 0 !important;
                 min-height: 0 !important;
@@ -274,7 +457,11 @@ enum AdBlockEngine {
                 top: 0 !important;
               }
 
-              /* Also suppress ghost black placeholder while transitioning out of /watch */
+              html.lumen-native-active ytm-watch {
+                padding-bottom: calc(24px + var(--lumen-safe-bottom, 0px)) !important;
+                box-sizing: border-box !important;
+              }
+
               html.lumen-watch-route.lumen-audio-blocking #player-container-id,
               html.lumen-watch-route.lumen-audio-blocking .player-placeholder {
                 display: none !important;
@@ -282,9 +469,59 @@ enum AdBlockEngine {
               }
 
               /* ==============================================================
-                 WATCH PAGE: Fix floating filter chips ("Todos", channel, etc.)
-                 Anchor them cleanly inside the scrollable watch column
+                 COMMENTS & ENGAGEMENT PANELS FIX (Standard + Display Zoom):
+                 WebView starts strictly below the native 16:9 player, so
+                 ytm-engagement-panel MUST anchor at top: 0 -> bottom: 0
+                 (eliminates YouTube's hardcoded 296px top black gap & bottom clip)
                  ============================================================== */
+              html.lumen-native-active ytm-engagement-panel,
+              html.lumen-native-active panel-container > ytm-engagement-panel {
+                position: fixed !important;
+                top: 0 !important;
+                bottom: 0 !important;
+                left: 0 !important;
+                right: 0 !important;
+                height: 100% !important;
+                max-height: 100% !important;
+                z-index: 80 !important;
+                margin: 0 !important;
+                transform: none !important;
+              }
+
+              html.lumen-native-active ytm-engagement-panel ytm-engagement-panel-section-list-renderer,
+              html.lumen-native-active ytm-engagement-panel .engagement-panel-section-list-background,
+              html.lumen-native-active ytm-engagement-panel .engagement-panel-container {
+                height: 100% !important;
+                max-height: 100% !important;
+                display: flex !important;
+                flex-direction: column !important;
+                background-color: #0b0d14 !important;
+                border-radius: 0 !important;
+              }
+
+              html.lumen-native-active ytm-engagement-panel .engagement-panel-section-list-header-wrapper {
+                flex: 0 0 auto !important;
+                background-color: #0b0d14 !important;
+              }
+
+              html.lumen-native-active ytm-engagement-panel .engagement-panel-content-wrapper {
+                flex: 1 1 auto !important;
+                min-height: 0 !important;
+                height: auto !important;
+                max-height: none !important;
+                overflow-y: auto !important;
+                -webkit-overflow-scrolling: touch !important;
+                padding-bottom: calc(32px + var(--lumen-safe-bottom, 0px)) !important;
+                box-sizing: border-box !important;
+              }
+
+              html.lumen-native-active ytm-engagement-panel ytw-scrim,
+              html.lumen-native-active .ytWebScrimHostEngagementPanel {
+                top: 0 !important;
+                height: 100% !important;
+              }
+
+              /* Anchor filter chips in WatchPage strictly in-flow (pure CSS, zero JS thrash) */
               ytm-watch ytm-feed-filter-chip-bar-renderer,
               ytm-watch ytm-chip-cloud-renderer,
               ytm-watch yt-chip-bar-view-model,
@@ -306,10 +543,7 @@ enum AdBlockEngine {
                 background-color: #08090e !important;
               }
 
-              /* ==============================================================
-                 WATCH PAGE: Fix 2-line Title wrapping + "...más" gradient mask
-                 (Verified against 2026 yt-video-metadata-view-model DOM)
-                 ============================================================== */
+              /* WatchPage 2-line title + clean views/...más row (Standard & Display Zoom) */
               .ytVideoMetadataViewModelContent {
                 white-space: normal !important;
                 max-width: 100% !important;
@@ -345,7 +579,6 @@ enum AdBlockEngine {
                 overflow-wrap: anywhere !important;
               }
 
-              /* Clean views/date + "...más" row without eating preceding letters */
               yt-video-subtitle-view-model,
               .ytVideoSubtitleViewModelHost,
               .ytVideoSubtitleViewModelSubtitleContainer {
@@ -380,9 +613,7 @@ enum AdBlockEngine {
                 padding-left: 4px !important;
               }
 
-              /* ==============================================================
-                 HOME FEED: Suppress mismatched inline autoplay video previews
-                 ============================================================== */
+              /* Home feed: suppress autoplay inline previews when native audio is active */
               html.lumen-audio-blocking ytm-video-preview,
               html.lumen-audio-blocking .video-preview-container,
               html.lumen-audio-blocking #inline-preview-player,
@@ -396,17 +627,13 @@ enum AdBlockEngine {
               }
 
               /* ==============================================================
-                 SHORTS: Exact 3-layer stack verified on 2026 Shorts DOM:
-                   Layer 1 (z=1):  div.layer.video-playback (<video>)
-                   Layer 2 (z=10): div.layer.video-playback::after (subtle bottom scrim)
-                   Layer 3 (z=30): div.layer.touch-controls & ytm-reel-player-overlay-renderer (100% crisp UI!)
+                 SHORTS: Strict 3-layer stack lifted cleanly above Liquid Glass Dock
                  ============================================================== */
               body.page-shorts div.layer.video-playback,
               html.lumen-shorts-route div.layer.video-playback {
                 z-index: 1 !important;
               }
 
-              /* Subtle bottom readability gradient strictly BETWEEN video and UI overlay */
               body.page-shorts div.layer.video-playback::after,
               html.lumen-shorts-route div.layer.video-playback::after {
                 content: "" !important;
@@ -414,18 +641,17 @@ enum AdBlockEngine {
                 left: 0 !important;
                 right: 0 !important;
                 bottom: 0 !important;
-                height: 210px !important;
+                height: 240px !important;
                 background: linear-gradient(
                   to top,
-                  rgba(8, 9, 14, 0.78) 0%,
-                  rgba(8, 9, 14, 0.32) 55%,
+                  rgba(8, 9, 14, 0.84) 0%,
+                  rgba(8, 9, 14, 0.34) 55%,
                   rgba(8, 9, 14, 0) 100%
                 ) !important;
                 pointer-events: none !important;
                 z-index: 10 !important;
               }
 
-              /* Persistent GPU-promoted Shorts UI strictly ABOVE video & scrim */
               body.page-shorts div.layer.touch-controls,
               html.lumen-shorts-route div.layer.touch-controls,
               body.page-shorts ytm-reel-player-overlay-renderer,
@@ -442,7 +668,6 @@ enum AdBlockEngine {
                 -webkit-transform: translate3d(0, 0, 1px) !important;
               }
 
-              /* Empty gesture overlays must never swallow swipes or paint over UI */
               body.page-shorts .overlay-layer,
               html.lumen-shorts-route .overlay-layer {
                 pointer-events: none !important;
@@ -452,44 +677,26 @@ enum AdBlockEngine {
               body.page-shorts div.layer.touch-controls,
               html.lumen-shorts-route div.layer.touch-controls {
                 pointer-events: auto !important;
-                padding-bottom: calc(14px + var(--lumen-safe-bottom)) !important;
+                padding-bottom: calc(var(--lumen-dock-inset, 84px) + 8px) !important;
                 box-sizing: border-box !important;
               }
 
-              /* Keep Shorts topbar transparent & full-bleed (no opaque black bar above Short) */
-              body.page-shorts ytm-mobile-topbar-renderer,
-              html.lumen-shorts-route ytm-mobile-topbar-renderer,
-              body.page-shorts .mobile-topbar-header,
-              html.lumen-shorts-route .mobile-topbar-header {
-                background: linear-gradient(to bottom, rgba(8, 9, 14, 0.52), transparent) !important;
-                backdrop-filter: none !important;
-                -webkit-backdrop-filter: none !important;
-                border-color: transparent !important;
-              }
-
-              body.page-shorts ytm-app,
-              html.lumen-shorts-route ytm-app {
-                padding-top: 0 !important;
-              }
-
-              /* Lift captions/subtitles cleanly above Shorts title & channel row */
               body.page-shorts .ytp-caption-window-container,
               html.lumen-shorts-route .ytp-caption-window-container,
               body.page-shorts .caption-window {
-                bottom: calc(165px + var(--lumen-safe-bottom)) !important;
+                bottom: calc(var(--lumen-dock-inset, 84px) + 148px) !important;
                 top: auto !important;
                 z-index: 35 !important;
                 pointer-events: none !important;
               }
 
-              /* Keep Shorts description sheet smoothly above player without blacking out video */
-              ytm-engagement-panel-section-list-renderer {
+              html.lumen-shorts-route ytm-engagement-panel-section-list-renderer {
                 z-index: 80 !important;
                 background-color: rgba(14, 15, 22, 0.96) !important;
               }
 
               /* ==============================================================
-                 AD & UPSELL BLOCKING
+                 AD, PREMIUM UPSELL & YOUTUBE PROMO BLOCKING
                  ============================================================== */
               ytm-promoted-sparkles-web-renderer,
               ytm-promoted-video-renderer,
@@ -498,16 +705,19 @@ enum AdBlockEngine {
               ytm-statement-banner-renderer,
               ytm-app-banner,
               ytm-upsell-dialog-renderer,
+              ytm-brand-video-singleton-renderer,
               ad-slot-renderer,
               .ad-showing .video-ads,
               .ytp-ad-overlay-container,
               .ytp-ad-message-container,
               .ytm-autonav-bar-upsell,
-              .open-app-button {
+              .open-app-button,
+              a[href*="youtube.com/premium"],
+              ytm-compact-link-renderer a[href*="premium"] {
                 display: none !important;
               }
 
-              /* Instant synced history card styling in "Tú" tab */
+              /* Instant synced history card styling in "Perfil" tab */
               .lumen-live-history-card {
                 display: flex;
                 flex-direction: column;
@@ -562,66 +772,18 @@ enum AdBlockEngine {
             (document.head || document.documentElement).appendChild(style);
           }
 
-          if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', injectCSS, { once: true });
-          } else {
+          function onDOMReady() {
+            injectResourceHints();
             injectCSS();
           }
 
-          // 5. Inject non-floating topbar settings gear (Trusted Types CSP-safe, replaces removed red FAB)
-          function ensureTopbarSettingsButton() {
-            if (window.__lumenConfig.isShorts || window.__lumenConfig.nativePlayerActive) return;
-            const topbar = document.querySelector('ytm-mobile-topbar-renderer');
-            if (!topbar) return;
-            if (document.getElementById('lumen-topbar-settings-btn')) return;
-            const targetRow = topbar.querySelector('.mobile-topbar-header-content, header.mobile-topbar-header, header') || topbar;
-            const btn = document.createElement('button');
-            btn.id = 'lumen-topbar-settings-btn';
-            btn.type = 'button';
-            btn.setAttribute('aria-label', 'Ajustes de Lumen');
-
-            const ns = 'http://www.w3.org/2000/svg';
-            const svg = document.createElementNS(ns, 'svg');
-            svg.setAttribute('width', '18');
-            svg.setAttribute('height', '18');
-            svg.setAttribute('viewBox', '0 0 24 24');
-            svg.setAttribute('fill', 'none');
-            svg.setAttribute('stroke', 'currentColor');
-            svg.setAttribute('stroke-width', '2');
-            svg.setAttribute('stroke-linecap', 'round');
-            svg.setAttribute('stroke-linejoin', 'round');
-
-            // Distinct Lumen sliders icon (never duplicates YouTube's gear icon on "Tú" tab)
-            const lines = [
-              ['4', '6', '20', '6'],
-              ['4', '12', '20', '12'],
-              ['4', '18', '20', '18']
-            ];
-            lines.forEach(([x1, y1, x2, y2]) => {
-              const ln = document.createElementNS(ns, 'line');
-              ln.setAttribute('x1', x1); ln.setAttribute('y1', y1);
-              ln.setAttribute('x2', x2); ln.setAttribute('y2', y2);
-              svg.appendChild(ln);
-            });
-            const knobs = [['9', '6'], ['15', '12'], ['11', '18']];
-            knobs.forEach(([cx, cy]) => {
-              const c = document.createElementNS(ns, 'circle');
-              c.setAttribute('cx', cx); c.setAttribute('cy', cy); c.setAttribute('r', '2');
-              c.setAttribute('fill', '#ff5e3a');
-              c.setAttribute('stroke', '#ff5e3a');
-              svg.appendChild(c);
-            });
-            btn.appendChild(svg);
-
-            btn.addEventListener('click', function(ev) {
-              ev.preventDefault();
-              ev.stopPropagation();
-              send({ type: 'openSettings' });
-            });
-            targetRow.appendChild(btn);
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', onDOMReady, { once: true });
+          } else {
+            onDOMReady();
           }
 
-          // 6. Strict WebView media silencing & feed preview cleanup (zero dual audio + thumbnail sync)
+          // 7. Strict WebView media silencing & feed thumbnail integrity
           function silenceAllWebMedia(forceUnloadPreviews) {
             document.querySelectorAll('video, audio').forEach(m => {
               try {
@@ -638,7 +800,6 @@ enum AdBlockEngine {
           function syncFeedThumbnails() {
             if (window.__lumenConfig.isShorts) return;
             try {
-              // Remove any lingering recycled inline preview players in Home feed
               document.querySelectorAll('ytm-video-preview video, #inline-preview-player video').forEach(v => {
                 try {
                   v.pause();
@@ -648,7 +809,6 @@ enum AdBlockEngine {
                 } catch (e) {}
               });
 
-              // Enforce strict videoId <-> thumbnail img binding on feed cards
               const cards = document.querySelectorAll('ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer');
               cards.forEach(card => {
                 const link = card.querySelector('a[href*="/watch?v="]');
@@ -668,23 +828,7 @@ enum AdBlockEngine {
             } catch (e) {}
           }
 
-          // Fix any dynamically sticky WatchPage chip bars that YouTube positions at hardcoded top offsets
-          function anchorWatchFilterChips() {
-            const watch = document.querySelector('ytm-watch');
-            if (!watch) return;
-            watch.querySelectorAll('*').forEach(el => {
-              const name = (el.tagName + ' ' + String(el.className || '')).toLowerCase();
-              if (!name.includes('chip') && !name.includes('filter')) return;
-              const cs = getComputedStyle(el);
-              if (cs.position === 'fixed' || cs.position === 'sticky') {
-                el.style.setProperty('position', 'relative', 'important');
-                el.style.setProperty('top', 'auto', 'important');
-                el.style.setProperty('z-index', '1', 'important');
-              }
-            });
-          }
-
-          // 7. Shorts Memory Cleanup, Next-Short Preload, and Description/Spinner Recovery
+          // 8. Shorts Memory Cleanup, Next-Short Preload & Recovery (RAF-throttled)
           function manageShortsSlides() {
             if (!window.__lumenConfig.isShorts) return;
             try {
@@ -706,7 +850,6 @@ enum AdBlockEngine {
                 const vid = sl.querySelector('video');
                 const delta = idx - activeIdx;
                 if (Math.abs(delta) > 1) {
-                  // Release offscreen Shorts decoders immediately to prevent black spinner / memory pressure
                   if (vid) {
                     try {
                       if (!vid.paused) vid.pause();
@@ -718,12 +861,10 @@ enum AdBlockEngine {
                     } catch (e) {}
                   }
                 } else if (delta === 1) {
-                  // Preload the very next Short so swipe is instant
                   if (vid) {
                     try { vid.preload = 'auto'; } catch (e) {}
                   }
                 } else if (delta === 0) {
-                  // Ensure active Short overlay stays visible and video recovers cleanly after description toggle
                   const overlay = document.querySelector('div.layer.touch-controls, ytm-reel-player-overlay-renderer');
                   if (overlay) {
                     overlay.style.setProperty('opacity', '1', 'important');
@@ -744,7 +885,7 @@ enum AdBlockEngine {
             } catch (e) {}
           }
 
-          // 8. Real-Time Watch History Sync (Google account beacons + instant "Tú" shelf update)
+          // 9. Real-Time Watch History Sync (authenticated beacons + Trusted-Types-safe Perfil shelf)
           function readRecentHistory() {
             try {
               const raw = sessionStorage.getItem(RECENT_HISTORY_KEY);
@@ -760,7 +901,7 @@ enum AdBlockEngine {
               const list = readRecentHistory().filter(x => x.videoId !== entry.videoId);
               list.unshift(entry);
               sessionStorage.setItem(RECENT_HISTORY_KEY, JSON.stringify(list.slice(0, 15)));
-              historyDirtyForYouTab = true;
+              historyDirtyForProfileTab = true;
             } catch (e) {}
           }
 
@@ -776,18 +917,11 @@ enum AdBlockEngine {
             inspectInitialPlayer();
             const info = trackingMap.get(videoId) || {};
             const title = info.title || fallbackTitle || 'Vídeo';
-            const author = info.author || fallbackAuthor || 'YouTube';
+            const author = info.author || fallbackAuthor || 'Lumen';
             const progress = duration > 0 ? Math.min(1, Math.max(0.05, currentTime / duration)) : 0.15;
 
-            saveRecentHistory({
-              videoId,
-              title,
-              author,
-              progress,
-              watchedAt: Date.now()
-            });
+            saveRecentHistory({ videoId, title, author, progress, watchedAt: Date.now() });
 
-            // Fire real authenticated YouTube playback/watchtime beacon using WKWebView's Google cookies
             try {
               const cpn = makeCpn();
               const base = isInitial ? (info.playbackUrl || info.watchtimeUrl) : info.watchtimeUrl;
@@ -808,13 +942,12 @@ enum AdBlockEngine {
             } catch (e) {}
           };
 
-          function syncYouTabHistoryShelf() {
+          function syncProfileHistoryShelf() {
             const path = location.pathname;
             if (!path.startsWith('/feed/library') && !path.startsWith('/feed/you')) return;
             const recent = readRecentHistory();
             if (!recent.length) return;
 
-            // Find the History horizontal shelf in the "Tú" tab
             const shelves = [...document.querySelectorAll('ytm-shelf-renderer, ytm-horizontal-card-list-renderer, ytm-item-section-renderer')];
             const historyShelf = shelves.find(s => /historial|history/i.test((s.querySelector('h2, .shelf-title, .section-title, span')?.textContent || '')));
             if (!historyShelf) return;
@@ -822,14 +955,12 @@ enum AdBlockEngine {
             const scroller = historyShelf.querySelector('.horizontal-list, ytm-horizontal-list-renderer, .items, [role="list"]');
             if (!scroller) return;
 
-            // Inject any recent items not yet returned by YouTube's cached SPA shelf
             const existingHrefs = new Set(
               [...scroller.querySelectorAll('a[href*="/watch?v="]')].map(a => {
                 try { return new URL(a.href, location.origin).searchParams.get('v'); } catch { return ''; }
               })
             );
 
-            // Insert newest first cleanly at the beginning of the History shelf
             for (let i = Math.min(recent.length, 3) - 1; i >= 0; i--) {
               const item = recent[i];
               if (existingHrefs.has(item.videoId)) continue;
@@ -866,10 +997,10 @@ enum AdBlockEngine {
               a.appendChild(authorDiv);
               scroller.insertBefore(a, scroller.firstChild);
             }
-            historyDirtyForYouTab = false;
+            historyDirtyForProfileTab = false;
           }
 
-          // 9. Native bridge controls from Swift
+          // 10. Native Bridge Controls from Swift
           window.__lumenSetNativePlayerActive = function(active, audioBlocking) {
             const isActive = Boolean(active);
             const isBlocking = (typeof audioBlocking === 'boolean') ? audioBlocking : isActive;
@@ -881,38 +1012,49 @@ enum AdBlockEngine {
 
             if (isActive || (isBlocking && !window.__lumenConfig.isShorts)) {
               silenceAllWebMedia(true);
-            }
-            if (!isActive) {
-              setTimeout(syncFeedThumbnails, 120);
-              setTimeout(ensureTopbarSettingsButton, 150);
             } else {
-              setTimeout(anchorWatchFilterChips, 250);
+              setTimeout(syncFeedThumbnails, 120);
             }
           };
 
-          // Capture ALL play attempts in WebView when native player (expanded, mini, or PiP) owns audio
+          window.__lumenUpdateMetrics = function(safeBottomPx, dockInsetPx) {
+            const root = document.documentElement;
+            if (typeof safeBottomPx === 'number' && safeBottomPx >= 0) {
+              root.style.setProperty('--lumen-safe-bottom', Math.round(safeBottomPx) + 'px');
+            }
+            if (typeof dockInsetPx === 'number' && dockInsetPx >= 0) {
+              root.style.setProperty('--lumen-dock-inset', Math.round(dockInsetPx) + 'px');
+            }
+          };
+
+          window.__lumenPauseAllMedia = function() {
+            silenceAllWebMedia(false);
+          };
+
+          // Single deduplicated capture listener preventing dual audio + enforcing quality on WebView playback
           document.addEventListener('play', function(e) {
-            if (!e.target || (e.target.tagName !== 'VIDEO' && e.target.tagName !== 'AUDIO')) return;
+            const el = e.target;
+            if (!el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
             if ((window.__lumenConfig.nativePlayerActive || window.__lumenConfig.nativeAudioBlocking) && !window.__lumenConfig.isShorts) {
               try {
-                e.target.pause();
-                e.target.muted = true;
+                el.pause();
+                el.muted = true;
               } catch (err) {}
+            } else {
+              applyMoviePlayerQuality(window.__lumenConfig.preferredQuality);
             }
           }, true);
 
-          document.addEventListener('playing', function(e) {
-            if (!e.target || (e.target.tagName !== 'VIDEO' && e.target.tagName !== 'AUDIO')) return;
-            if ((window.__lumenConfig.nativePlayerActive || window.__lumenConfig.nativeAudioBlocking) && !window.__lumenConfig.isShorts) {
-              try {
-                e.target.pause();
-                e.target.muted = true;
-              } catch (err) {}
-            }
-          }, true);
-
-          // 10. SPA Route Monitor
+          // 11. Event-Driven SPA Route Monitor (zero high-frequency layout thrashing)
           let lastRouteKey = '';
+          function classifyTab(path) {
+            if (path.startsWith('/shorts')) return 'shorts';
+            if (path.startsWith('/feed/subscriptions')) return 'subscriptions';
+            if (path.startsWith('/feed/library') || path.startsWith('/feed/you')) return 'profile';
+            if (path === '/' || path === '') return 'home';
+            return '';
+          }
+
           function checkRoute() {
             try {
               const u = new URL(location.href);
@@ -921,6 +1063,7 @@ enum AdBlockEngine {
               const routeKey = path + '|' + (vid || '');
               const isShorts = path.startsWith('/shorts');
               const isWatch = (path === '/watch' && !!vid && /^[a-zA-Z0-9_-]{11}$/.test(vid));
+              const tab = classifyTab(path);
 
               window.__lumenConfig.isShorts = isShorts;
               document.documentElement.classList.toggle('lumen-shorts-route', isShorts);
@@ -933,36 +1076,28 @@ enum AdBlockEngine {
               if (routeKey !== lastRouteKey) {
                 lastRouteKey = routeKey;
                 inspectInitialPlayer();
+                send({ type: 'routeChanged', tab, isShorts, isWatch, path });
 
                 if (isWatch) {
                   send({ type: 'watchVideo', videoId: vid });
-                  setTimeout(anchorWatchFilterChips, 350);
-                  setTimeout(anchorWatchFilterChips, 1200);
+                  setTimeout(() => applyMoviePlayerQuality(window.__lumenConfig.preferredQuality), 400);
                 } else if (isShorts) {
                   send({ type: 'enterShorts' });
-                  setTimeout(manageShortsSlides, 300);
+                  setTimeout(manageShortsSlides, 280);
+                  setTimeout(() => applyMoviePlayerQuality(window.__lumenConfig.preferredQuality), 500);
                 } else {
                   send({ type: 'leaveWatch' });
                   if (window.__lumenConfig.nativeAudioBlocking) {
                     silenceAllWebMedia(true);
                   }
-                  setTimeout(syncFeedThumbnails, 200);
-                  setTimeout(ensureTopbarSettingsButton, 200);
-                  if (path.startsWith('/feed/library') || path.startsWith('/feed/you')) {
-                    setTimeout(syncYouTabHistoryShelf, 350);
-                    setTimeout(syncYouTabHistoryShelf, 1100);
+                  setTimeout(syncFeedThumbnails, 180);
+                  if (tab === 'profile') {
+                    setTimeout(syncProfileHistoryShelf, 350);
+                    setTimeout(syncProfileHistoryShelf, 1100);
                   }
                 }
-              } else {
-                if (isShorts) manageShortsSlides();
-                else if (isWatch) anchorWatchFilterChips();
-                else {
-                  ensureTopbarSettingsButton();
-                  if (window.__lumenConfig.nativeAudioBlocking) silenceAllWebMedia(false);
-                  if (historyDirtyForYouTab && (path.startsWith('/feed/library') || path.startsWith('/feed/you'))) {
-                    syncYouTabHistoryShelf();
-                  }
-                }
+              } else if (historyDirtyForProfileTab && tab === 'profile') {
+                syncProfileHistoryShelf();
               }
             } catch (e) {}
           }
@@ -980,13 +1115,18 @@ enum AdBlockEngine {
             return r;
           };
           window.addEventListener('popstate', () => setTimeout(checkRoute, 0));
+          window.addEventListener('yt-navigate-finish', () => setTimeout(checkRoute, 40));
           window.addEventListener('scroll', () => {
-            if (window.__lumenConfig.isShorts) manageShortsSlides();
+            if (!window.__lumenConfig.isShorts || shortsRafId) return;
+            shortsRafId = requestAnimationFrame(() => {
+              shortsRafId = 0;
+              manageShortsSlides();
+            });
           }, { passive: true });
 
-          setInterval(checkRoute, 450);
-          setTimeout(checkRoute, 100);
-          setTimeout(ensureTopbarSettingsButton, 500);
+          // Low-frequency fallback only (1200ms) for SPA edge cases
+          setInterval(checkRoute, 1200);
+          setTimeout(checkRoute, 80);
 
           // Timestamp links in comments/description seek the native player directly
           document.addEventListener('click', function(e) {

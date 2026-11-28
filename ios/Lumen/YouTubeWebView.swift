@@ -3,11 +3,76 @@ import Combine
 import UIKit
 import WebKit
 
+// MARK: - Lumen Native Navigation Tabs
+
+enum LumenTab: String, CaseIterable, Identifiable {
+    case home
+    case shorts
+    case subscriptions
+    case profile
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .home: return "Inicio"
+        case .shorts: return "Shorts"
+        case .subscriptions: return "Suscripciones"
+        case .profile: return "Perfil"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .home: return "house"
+        case .shorts: return "play.square.stack"
+        case .subscriptions: return "rectangle.stack.badge.play"
+        case .profile: return "person.crop.circle"
+        }
+    }
+
+    var activeIcon: String {
+        switch self {
+        case .home: return "house.fill"
+        case .shorts: return "play.square.stack.fill"
+        case .subscriptions: return "rectangle.stack.badge.play.fill"
+        case .profile: return "person.crop.circle.fill"
+        }
+    }
+
+    var destinationPath: String {
+        switch self {
+        case .home: return "/"
+        case .shorts: return "/shorts"
+        case .subscriptions: return "/feed/subscriptions"
+        case .profile: return "/feed/library"
+        }
+    }
+}
+
+// MARK: - Weak WKScriptMessageHandler Proxy (Prevents WKWebView Retain Cycles)
+
+private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var delegate: WKScriptMessageHandler?
+    init(_ delegate: WKScriptMessageHandler) { self.delegate = delegate }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        delegate?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+// MARK: - Lumen Web & App State Model
+
 final class LumenWebModel: ObservableObject {
+    @Published var activeTab: LumenTab = .home
+    @Published var isShortsRoute = false
+    @Published var isRootTabRoute = true
     @Published var canGoBack = false
     @Published var toastMessage: String?
     @Published var sleepRemainingSeconds: Int = 0
     @Published var showSettingsSheet = false
+    @Published var isSearchActive = false
+    @Published var searchQuery = ""
+    @Published var searchSuggestions: [String] = []
 
     @AppStorage("adBlockEnabled") var adBlockEnabled = true
     @AppStorage("backgroundAudioEnabled") var backgroundAudioEnabled = true
@@ -21,6 +86,7 @@ final class LumenWebModel: ObservableObject {
         set {
             preferredQualityRaw = newValue.rawValue
             nativePlayer.selectQuality(newValue)
+            pushPreferredQualityToWebView(newValue)
             objectWillChange.send()
         }
     }
@@ -30,7 +96,10 @@ final class LumenWebModel: ObservableObject {
 
     private var sleepTimer: Timer?
     private var toastTask: DispatchWorkItem?
+    private var suggestTask: Task<Void, Never>?
     private var playerCancellable: AnyCancellable?
+    private var lastSafeBottom: CGFloat = -1
+    private var lastDockInset: CGFloat = -1
 
     init() {
         nativePlayer.selectedQuality = VideoQuality(rawValue: preferredQualityRaw) ?? .p720
@@ -59,6 +128,16 @@ final class LumenWebModel: ObservableObject {
                 isInitial: isInitial
             )
         }
+        nativePlayer.onPiPClosedPauseWebView = { [weak self] in
+            self?.pauseAllWebMedia()
+        }
+    }
+
+    deinit {
+        sleepTimer?.invalidate()
+        toastTask?.cancel()
+        suggestTask?.cancel()
+        playerCancellable?.cancel()
     }
 
     func showToast(_ message: String) {
@@ -77,14 +156,36 @@ final class LumenWebModel: ObservableObject {
         }
     }
 
-    /// Tells the WebView whether the expanded native player replaces `#player-container-id`
-    /// AND whether ANY native playback (expanded, mini-player, or PiP) is active so Home feed
-    /// autoplay previews are strictly muted/paused (zero dual audio).
     func syncWebAudioGuard(expandedActive: Bool) {
         let audioBlocking = nativePlayer.isVisible || nativePlayer.isPiPActive || nativePlayer.isPlaying
         DispatchQueue.main.async {
             let js = "window.__lumenSetNativePlayerActive && window.__lumenSetNativePlayerActive(\(expandedActive ? "true" : "false"), \(audioBlocking ? "true" : "false"));"
             self.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    func syncLayoutMetrics(safeBottom: CGFloat, dockInset: CGFloat) {
+        let sb = safeBottom.rounded()
+        let di = dockInset.rounded()
+        guard abs(sb - lastSafeBottom) >= 1 || abs(di - lastDockInset) >= 1 else { return }
+        lastSafeBottom = sb
+        lastDockInset = di
+        let js = "window.__lumenUpdateMetrics && window.__lumenUpdateMetrics(\(Int(sb)), \(Int(di)));"
+        DispatchQueue.main.async {
+            self.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    func pushPreferredQualityToWebView(_ quality: VideoQuality) {
+        let js = "window.__lumenSetPreferredQuality && window.__lumenSetPreferredQuality(\(jsonEscaped(quality.rawValue)));"
+        DispatchQueue.main.async {
+            self.webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    func pauseAllWebMedia() {
+        DispatchQueue.main.async {
+            self.webView?.evaluateJavaScript("window.__lumenPauseAllMedia ? window.__lumenPauseAllMedia() : document.querySelectorAll('video,audio').forEach(m=>m.pause());", completionHandler: nil)
         }
     }
 
@@ -115,7 +216,93 @@ final class LumenWebModel: ObservableObject {
         return "\"\""
     }
 
+    // MARK: - Navigation & Native Search
+
+    func selectTab(_ tab: LumenTab) {
+        isSearchActive = false
+        searchSuggestions = []
+        activeTab = tab
+        isShortsRoute = (tab == .shorts)
+        isRootTabRoute = true
+
+        if tab == .shorts {
+            handleEnterShorts()
+        } else if nativePlayer.isVisible && !nativePlayer.isMinimized {
+            nativePlayer.minimizeForBrowsing()
+        }
+
+        let targetPath = tab.destinationPath
+        let js = """
+        (function() {
+          var target = \(jsonEscaped(targetPath));
+          if (location.pathname === target && !location.search) {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+          }
+          var a = document.querySelector('ytm-pivot-bar-item-renderer a[href="' + target + '"]');
+          if (a) { a.click(); return; }
+          location.assign('https://m.youtube.com' + target);
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func updateSearchSuggestions(for query: String) {
+        suggestTask?.cancel()
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            searchSuggestions = []
+            return
+        }
+        suggestTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard !Task.isCancelled else { return }
+            guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let url = URL(string: "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=es&q=\(encoded)") else { return }
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard !Task.isCancelled,
+                      let arr = try JSONSerialization.jsonObject(with: data) as? [Any],
+                      arr.count >= 2,
+                      let items = arr[1] as? [String] else { return }
+                await MainActor.run {
+                    self?.searchSuggestions = Array(items.prefix(6))
+                }
+            } catch {}
+        }
+    }
+
+    func submitSearch(_ rawQuery: String) {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        searchQuery = trimmed
+        isSearchActive = false
+        searchSuggestions = []
+        isRootTabRoute = false
+        isShortsRoute = false
+        if nativePlayer.isVisible && !nativePlayer.isMinimized {
+            nativePlayer.minimizeForBrowsing()
+        }
+        if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let url = URL(string: "https://m.youtube.com/results?search_query=\(encoded)") {
+            webView?.load(URLRequest(url: url))
+        }
+    }
+
+    func handleRouteChanged(tab: String, isShorts: Bool, isWatch: Bool, path: String) {
+        isShortsRoute = isShorts
+        if let mapped = LumenTab(rawValue: tab) {
+            activeTab = mapped
+            isRootTabRoute = !isWatch
+        } else {
+            isRootTabRoute = false
+        }
+        lastSafeBottom = -1 // Re-sync metrics on route transitions
+    }
+
     func handleWatchVideo(_ videoId: String) {
+        isShortsRoute = false
+        isRootTabRoute = false
         nativePlayer.openVideo(
             videoId: videoId,
             autoPiP: autoPiPEnabled,
@@ -134,15 +321,12 @@ final class LumenWebModel: ObservableObject {
     }
 
     func handleEnterShorts() {
-        if nativePlayer.isVisible && !nativePlayer.isMinimized {
-            minimizeToHome()
-            return
+        isShortsRoute = true
+        if nativePlayer.isVisible {
+            // Stop and dismiss mini-player cleanly on Shorts so it NEVER overlaps Shorts video or UI
+            nativePlayer.close()
         }
-        if nativePlayer.isVisible && nativePlayer.isMinimized {
-            // Stop mini-player audio cleanly when user intentionally enters Shorts -> zero dual audio
-            nativePlayer.pause()
-            syncWebAudioGuard(expandedActive: false)
-        }
+        syncWebAudioGuard(expandedActive: false)
     }
 
     func syncConfig() {
@@ -156,6 +340,7 @@ final class LumenWebModel: ObservableObject {
         if (window.__lumenConfig) {
           window.__lumenConfig.adBlock = \(adBlockEnabled ? "true" : "false");
           window.__lumenConfig.bgAudio = \(backgroundAudioEnabled ? "true" : "false");
+          window.__lumenConfig.preferredQuality = \(jsonEscaped(preferredQuality.rawValue));
         }
         """
         webView?.evaluateJavaScript(js, completionHandler: nil)
@@ -166,25 +351,33 @@ final class LumenWebModel: ObservableObject {
     }
 
     func goHomeInstant() {
-        let js = """
-        (function() {
-          var homeBtn = document.querySelector('ytm-pivot-bar-item-renderer a[href="/"], ytm-pivot-bar-item-renderer .pivot-w2w, a#home-icon, ytm-home-logo a');
-          if (homeBtn) { homeBtn.click(); return; }
-          if (location.pathname !== '/') { location.href = 'https://m.youtube.com/'; }
-        })();
-        """
-        webView?.evaluateJavaScript(js, completionHandler: nil)
+        selectTab(.home)
     }
 
     func minimizeToHome() {
         nativePlayer.minimizeForBrowsing()
-        goHomeInstant()
+        activeTab = .home
+        isShortsRoute = false
+        isRootTabRoute = true
+        let js = """
+        (function() {
+          var a = document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]');
+          if (a) { a.click(); return; }
+          if (location.pathname !== '/') { location.assign('https://m.youtube.com/'); }
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             self.syncWebAudioGuard(expandedActive: false)
         }
     }
 
     func goBack() {
+        if isSearchActive {
+            isSearchActive = false
+            searchSuggestions = []
+            return
+        }
         if nativePlayer.isVisible && !nativePlayer.isMinimized {
             minimizeToHome()
             return
@@ -192,7 +385,7 @@ final class LumenWebModel: ObservableObject {
         if webView?.canGoBack == true {
             webView?.goBack()
         } else {
-            goHomeInstant()
+            selectTab(.home)
         }
     }
 
@@ -215,7 +408,7 @@ final class LumenWebModel: ObservableObject {
                 self.sleepTimer = nil
                 self.sleepRemainingSeconds = 0
                 self.nativePlayer.pause()
-                self.webView?.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(m=>m.pause());", completionHandler: nil)
+                self.pauseAllWebMedia()
                 self.showToast("Temporizador finalizado — vídeo pausado")
             }
         }
@@ -231,6 +424,8 @@ final class LumenWebModel: ObservableObject {
         }
     }
 }
+
+// MARK: - WKWebView Wrapper
 
 struct YouTubeWebView: UIViewRepresentable {
     @ObservedObject var model: LumenWebModel
@@ -252,11 +447,12 @@ struct YouTubeWebView: UIViewRepresentable {
         config.websiteDataStore = .default()
 
         let ucc = WKUserContentController()
-        ucc.add(context.coordinator, name: "lumenBridge")
+        ucc.add(WeakScriptMessageHandler(context.coordinator), name: "lumenBridge")
         ucc.addUserScript(WKUserScript(
             source: AdBlockEngine.buildInjectionScript(
                 adBlockEnabled: model.adBlockEnabled,
-                backgroundAudioEnabled: model.backgroundAudioEnabled
+                backgroundAudioEnabled: model.backgroundAudioEnabled,
+                preferredQuality: model.preferredQuality
             ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
@@ -267,9 +463,7 @@ struct YouTubeWebView: UIViewRepresentable {
         webView.customUserAgent = Self.safariMobileUA
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        // Native iOS interactive edge-swipe back/forward gesture
         webView.allowsBackForwardNavigationGestures = true
-        // Strict Safe Area control: SwiftUI frames the WebView strictly below the Dynamic Island shield
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = true
         webView.backgroundColor = UIColor(red: 0.031, green: 0.035, blue: 0.055, alpha: 1.0)
@@ -284,7 +478,7 @@ struct YouTubeWebView: UIViewRepresentable {
         model.webView = webView
 
         WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "LumenYouTubeAdBlockerV4",
+            forIdentifier: "LumenYouTubeAdBlockerV5",
             encodedContentRuleList: AdBlockEngine.contentBlockerJSON
         ) { ruleList, _ in
             DispatchQueue.main.async {
@@ -323,6 +517,12 @@ struct YouTubeWebView: UIViewRepresentable {
 
             DispatchQueue.main.async {
                 switch type {
+                case "routeChanged":
+                    let tab = body["tab"] as? String ?? ""
+                    let isShorts = body["isShorts"] as? Bool ?? false
+                    let isWatch = body["isWatch"] as? Bool ?? false
+                    let path = body["path"] as? String ?? ""
+                    self.model.handleRouteChanged(tab: tab, isShorts: isShorts, isWatch: isWatch, path: path)
                 case "watchVideo":
                     if let vid = body["videoId"] as? String {
                         self.model.handleWatchVideo(vid)
@@ -338,6 +538,10 @@ struct YouTubeWebView: UIViewRepresentable {
                         self.model.nativePlayer.seek(to: sec)
                     } else if let secInt = body["seconds"] as? Int {
                         self.model.nativePlayer.seek(to: Double(secInt))
+                    }
+                case "webActualQuality":
+                    if let label = body["label"] as? String {
+                        self.model.nativePlayer.syncWebFallbackBadge(label)
                     }
                 case "toast":
                     if let msg = body["message"] as? String {

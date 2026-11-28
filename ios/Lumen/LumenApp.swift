@@ -7,6 +7,8 @@ struct LumenApp: App {
 
     init() {
         AudioSessionManager.shared.configureIfNeeded()
+        LocalHLSServer.shared.startIfNeeded()
+        YouTubeNativeExtractor.prewarm()
     }
 
     var body: some Scene {
@@ -15,10 +17,9 @@ struct LumenApp: App {
                 .preferredColorScheme(.dark)
         }
         .onChange(of: scenePhase) { newPhase in
-            // Avoid re-calling setCategory on every phase transition (which causes micro-cuts).
-            // Only ensure the session remains active when becoming active or entering background.
-            if newPhase == .active || newPhase == .background {
+            if newPhase == .active {
                 AudioSessionManager.shared.ensureActive()
+                LocalHLSServer.shared.startIfNeeded()
             }
         }
     }

@@ -164,7 +164,7 @@ jobs:
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
             build
 
-      - name: Verify compiled Info.plist & LaunchScreen.storyboardc (Pro Max Full-Screen + Audio BG)
+      - name: Verify compiled Info.plist & LaunchScreen.storyboardc (Pro Max Full-Screen + Audio BG + Local HLS)
         run: |
           APP_DIR="ios/build/Build/Products/Release-iphoneos/Lumen.app"
           plutil -p "$APP_DIR/Info.plist"
@@ -172,6 +172,7 @@ jobs:
           test -d "$APP_DIR/LaunchScreen.storyboardc"
           plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
           plutil -p "$APP_DIR/Info.plist" | grep -q "audio"
+          plutil -p "$APP_DIR/Info.plist" | grep -q "NSAllowsLocalNetworking"
 
       - name: Package Lumen.ipa
         run: |
@@ -191,7 +192,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.7-ios --yes || true
-          gh release create v1.7-ios Lumen.ipa \
-            --title "Lumen iOS v1.7" \
-            --notes "Optimización completa para iPhone 18 Pro Max: Safe Areas estrictas bajo Dynamic Island, selector de calidad nativo 720p HD H.264/HEVC por defecto (360p/480p/720p/1080p/Auto) con buffer 18s, WatchPage sin hueco negro ni chips flotantes, títulos 2 líneas y '...más' limpio, cero FAB rojo, cero doble audio, sincronización de historial en tiempo real en 'Tú', Shorts con overlay persistente y precarga, y gestos fluidos 120 Hz."
+          gh release delete v2.0-ios --yes || true
+          gh release create v2.0-ios Lumen.ipa \
+            --title "Lumen iOS v2.0" \
+            --notes "Refactorización completa v2.0: identidad 100 % Lumen Liquid Glass (cabecera propia con búsqueda nativa y barra flotante inferior Inicio/Shorts/Suscripciones/Perfil), selector de resolución real 360p/480p/720p/1080p sin caídas a 360p (servidor HLS loopback local + intercepción movie_player + sincronización de insignia por presentationSize), panel de comentarios anclado sin hueco negro ni recorte inferior (compatible con Pantalla aumentada / Zoom), PiP compacto con pausa inmediata al cerrar con X y retorno limpio sin tapar la cabecera, y bloqueo avanzado de anuncios/rastreadores."
