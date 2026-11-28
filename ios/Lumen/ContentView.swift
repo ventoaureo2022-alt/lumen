@@ -3,8 +3,6 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var model = LumenWebModel()
     @State private var showSettings = false
-    @State private var pillOffset = CGSize.zero
-    @State private var pillLastOffset = CGSize.zero
 
     private let coralGradient = LinearGradient(
         colors: [Color(red: 1.0, green: 0.37, blue: 0.23), Color(red: 1.0, green: 0.16, blue: 0.41)],
@@ -14,38 +12,78 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            // Full-bleed native Pro Max canvas — ZERO double bottom bar!
             Color(red: 0.031, green: 0.035, blue: 0.055)
                 .ignoresSafeArea()
 
-            YouTubeWebView(model: model)
-                .ignoresSafeArea(edges: [.horizontal, .bottom])
+            VStack(spacing: 0) {
+                // Native Apple AVPlayer docked cleanly at top 16:9 when watching a video
+                // Gives TRUE automatic iOS PiP on swipe-home + uninterrupted background audio!
+                if model.nativePlayer.isVisible && !model.nativePlayer.isMinimized {
+                    ZStack(alignment: .topTrailing) {
+                        NativeAVPlayerView(controller: model.nativePlayer, autoPiP: model.autoPiPEnabled)
+                            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                            .background(Color.black)
 
-            // Subtle draggable Liquid Glass Lumen pill (never crowds the screen)
+                        if model.nativePlayer.isLoading {
+                            ZStack {
+                                Color.black.opacity(0.65)
+                                ProgressView()
+                                    .tint(Color(red: 1.0, green: 0.37, blue: 0.23))
+                                    .scaleEffect(1.2)
+                            }
+                            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                        }
+                    }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
+                // Real YouTube (Home, Google Account, Shorts, Chapters, Comments, Up Next)
+                YouTubeWebView(model: model)
+                    .ignoresSafeArea(edges: [.horizontal, .bottom])
+            }
+
+            // Compact Floating Mini-Player Bar when navigating Back / Home inside Lumen!
+            // Keep AVPlayerView mounted at tiny corner so iOS Auto-PiP STILL fires if user swipes Home!
+            if model.nativePlayer.isVisible && model.nativePlayer.isMinimized {
+                VStack {
+                    Spacer()
+                    miniPlayerBar
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 64)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // Subtle Liquid Glass Settings Button (top-right corner or above pivot bar)
             VStack {
                 Spacer()
                 HStack {
                     Spacer()
-                    floatingLumenPill
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 74)
-                        .offset(pillOffset)
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    pillOffset = CGSize(
-                                        width: pillLastOffset.width + value.translation.width,
-                                        height: pillLastOffset.height + value.translation.height
-                                    )
-                                }
-                                .onEnded { _ in
-                                    pillLastOffset = pillOffset
-                                }
-                        )
+                    Button {
+                        showSettings = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(coralGradient)
+                            if model.sleepRemainingSeconds > 0 {
+                                Text(String(format: "%d:%02d", model.sleepRemainingSeconds / 60, model.sleepRemainingSeconds % 60))
+                                    .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                                    .foregroundColor(.white)
+                            }
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
+                    }
+                    .padding(.trailing, 14)
+                    .padding(.bottom, model.nativePlayer.isMinimized ? 132 : 70)
                 }
             }
 
-            // Floating Liquid Glass Toast
+            // Floating Toast
             if let toast = model.toastMessage {
                 VStack {
                     Text(toast)
@@ -69,41 +107,61 @@ struct ContentView: View {
         }
     }
 
-    private var floatingLumenPill: some View {
-        Button {
-            showSettings = true
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(coralGradient)
-                if model.sleepRemainingSeconds > 0 {
-                    Text(formatTimer(model.sleepRemainingSeconds))
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
-                        .foregroundColor(.white)
+    private var miniPlayerBar: some View {
+        HStack(spacing: 10) {
+            // Live compact native AVPlayer preview (stays live & auto-PiP ready!)
+            NativeAVPlayerView(controller: model.nativePlayer, autoPiP: model.autoPiPEnabled, showControls: false)
+                .frame(width: 92, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onTapGesture {
+                    if let vid = model.nativePlayer.currentVideoId {
+                        model.handleWatchVideo(vid)
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.nativePlayer.currentTitle.isEmpty ? "Reproduciendo..." : model.nativePlayer.currentTitle)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                Text(model.nativePlayer.currentAuthor)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.white.opacity(0.68))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if let vid = model.nativePlayer.currentVideoId {
+                    model.handleWatchVideo(vid)
                 }
             }
-            .padding(.horizontal, model.sleepRemainingSeconds > 0 ? 12 : 11)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color(red: 1.0, green: 0.37, blue: 0.23).opacity(0.55), Color.white.opacity(0.16)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            )
-            .shadow(color: .black.opacity(0.42), radius: 14, y: 6)
-        }
-        .accessibilityLabel("Ajustes de Lumen")
-    }
 
-    private func formatTimer(_ secs: Int) -> String {
-        String(format: "%d:%02d", secs / 60, secs % 60)
+            Button {
+                model.nativePlayer.togglePlayPause()
+            } label: {
+                Image(systemName: model.nativePlayer.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+            }
+
+            Button {
+                model.nativePlayer.close()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white.opacity(0.75))
+                    .frame(width: 32, height: 32)
+            }
+        }
+        .padding(7)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
     }
 }
 
@@ -116,32 +174,23 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Lumen — Reproducción") {
+                Section("Reproductor nativo Apple (AVPlayer)") {
                     Toggle("PiP automático al salir de la app", isOn: $model.autoPiPEnabled)
-                        .onChange(of: model.autoPiPEnabled) { _ in model.syncScriptConfig() }
+                        .onChange(of: model.autoPiPEnabled) { _ in model.syncConfig() }
 
                     Toggle("Audio con pantalla bloqueada", isOn: $model.backgroundAudioEnabled)
-                        .onChange(of: model.backgroundAudioEnabled) { _ in model.syncScriptConfig() }
-
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            model.togglePiP()
-                        }
-                    } label: {
-                        Label("Activar PiP ahora", systemImage: "pip.enter")
-                    }
+                        .onChange(of: model.backgroundAudioEnabled) { _ in model.syncConfig() }
                 }
 
                 Section("Bloqueo de anuncios") {
                     Toggle("Bloqueador de anuncios", isOn: $model.adBlockEnabled)
                         .onChange(of: model.adBlockEnabled) { _ in
-                            model.syncScriptConfig()
+                            model.syncConfig()
                             model.reload()
                         }
 
                     Toggle("SponsorBlock (saltar patrocinadores)", isOn: $model.sponsorBlockEnabled)
-                        .onChange(of: model.sponsorBlockEnabled) { _ in model.syncScriptConfig() }
+                        .onChange(of: model.sponsorBlockEnabled) { _ in model.syncConfig() }
                 }
 
                 Section("Velocidad") {
@@ -151,7 +200,7 @@ struct SettingsSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: model.playbackRate) { _ in model.syncScriptConfig() }
+                    .onChange(of: model.playbackRate) { _ in model.syncConfig() }
                 }
 
                 Section("Temporizador de apagado") {

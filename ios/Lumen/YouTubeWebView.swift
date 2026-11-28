@@ -1,10 +1,11 @@
 import SwiftUI
+import Combine
 import UIKit
 import WebKit
 
 final class LumenWebModel: ObservableObject {
-    @Published var canGoBack = false
     @Published var toastMessage: String?
+    @Published var sleepRemainingSeconds: Int = 0
 
     @AppStorage("adBlockEnabled") var adBlockEnabled = true
     @AppStorage("backgroundAudioEnabled") var backgroundAudioEnabled = true
@@ -12,39 +13,25 @@ final class LumenWebModel: ObservableObject {
     @AppStorage("sponsorBlockEnabled") var sponsorBlockEnabled = true
     @AppStorage("playbackRate") var playbackRate = 1.0
 
-    @Published var sleepRemainingSeconds: Int = 0
-    private var sleepTimer: Timer?
-
+    let nativePlayer = NativePlayerController()
     weak var webView: WKWebView?
+
+    private var sleepTimer: Timer?
     private var toastTask: DispatchWorkItem?
-    private var observers: [NSObjectProtocol] = []
+    private var playerCancellable: AnyCancellable?
 
     init() {
-        // Trigger automatic PiP the exact millisecond the user swipes Home / leaves Lumen
-        let resignObs = NotificationCenter.default.addObserver(
-            forName: UIApplication.willResignActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self = self, self.autoPiPEnabled else { return }
-            self.webView?.evaluateJavaScript("window.__lumenAutoPiPOnLeave && window.__lumenAutoPiPOnLeave();", completionHandler: nil)
+        playerCancellable = nativePlayer.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.objectWillChange.send()
+            }
         }
-
-        // Smoothly restore inline video when returning to Lumen
-        let activeObs = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self = self else { return }
-            self.webView?.evaluateJavaScript("window.__lumenReturnFromPiP && window.__lumenReturnFromPiP();", completionHandler: nil)
+        nativePlayer.onToast = { [weak self] msg in
+            self?.showToast(msg)
         }
-
-        observers = [resignObs, activeObs]
-    }
-
-    deinit {
-        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        nativePlayer.onWebPlayerVisibilityChange = { [weak self] active in
+            self?.setWebNativePlayerFlag(active)
+        }
     }
 
     func showToast(_ message: String) {
@@ -59,29 +46,60 @@ final class LumenWebModel: ObservableObject {
                 }
             }
             self.toastTask = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.4, execute: item)
         }
     }
 
-    func reload() {
-        webView?.reload()
+    func setWebNativePlayerFlag(_ active: Bool) {
+        DispatchQueue.main.async {
+            self.webView?.evaluateJavaScript(
+                "window.__lumenSetNativePlayerActive && window.__lumenSetNativePlayerActive(\(active ? "true" : "false"));",
+                completionHandler: nil
+            )
+        }
     }
 
-    func togglePiP() {
-        webView?.evaluateJavaScript("window.__lumenTogglePiP && window.__lumenTogglePiP();", completionHandler: nil)
+    func handleWatchVideo(_ videoId: String) {
+        nativePlayer.openVideo(
+            videoId: videoId,
+            autoPiP: autoPiPEnabled,
+            sponsorBlock: sponsorBlockEnabled,
+            playbackRate: playbackRate
+        )
     }
 
-    func syncScriptConfig() {
+    func handleLeaveWatch() {
+        // Keep video playing seamlessly in compact mini-player while browsing Home / Back!
+        if nativePlayer.isVisible {
+            nativePlayer.minimizeForBrowsing()
+        }
+    }
+
+    func handleEnterShorts() {
+        // Pause watch video when opening vertical Shorts so audio doesn't overlap
+        if nativePlayer.isVisible {
+            nativePlayer.pause()
+            nativePlayer.minimizeForBrowsing()
+        }
+    }
+
+    func syncConfig() {
+        nativePlayer.updateConfig(
+            sponsorBlock: sponsorBlockEnabled,
+            playbackRate: playbackRate,
+            autoPiP: autoPiPEnabled
+        )
         let js = """
         if (window.__lumenConfig) {
           window.__lumenConfig.adBlock = \(adBlockEnabled ? "true" : "false");
           window.__lumenConfig.bgAudio = \(backgroundAudioEnabled ? "true" : "false");
-          window.__lumenConfig.autoPiP = \(autoPiPEnabled ? "true" : "false");
-          window.__lumenConfig.sponsorBlock = \(sponsorBlockEnabled ? "true" : "false");
-          window.__lumenConfig.rate = \(String(format: "%.2f", playbackRate));
         }
         """
         webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func reload() {
+        webView?.reload()
     }
 
     func setSleepTimer(minutes: Int) {
@@ -102,7 +120,8 @@ final class LumenWebModel: ObservableObject {
                 t.invalidate()
                 self.sleepTimer = nil
                 self.sleepRemainingSeconds = 0
-                self.webView?.evaluateJavaScript("window.__lumenPauseAll && window.__lumenPauseAll();", completionHandler: nil)
+                self.nativePlayer.pause()
+                self.webView?.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(m=>m.pause());", completionHandler: nil)
                 self.showToast("Temporizador finalizado — vídeo pausado")
             }
         }
@@ -140,19 +159,14 @@ struct YouTubeWebView: UIViewRepresentable {
 
         let ucc = WKUserContentController()
         ucc.add(context.coordinator, name: "lumenBridge")
-
-        let script = WKUserScript(
+        ucc.addUserScript(WKUserScript(
             source: AdBlockEngine.buildInjectionScript(
                 adBlockEnabled: model.adBlockEnabled,
-                backgroundAudioEnabled: model.backgroundAudioEnabled,
-                autoPiPEnabled: model.autoPiPEnabled,
-                sponsorBlockEnabled: model.sponsorBlockEnabled,
-                playbackRate: model.playbackRate
+                backgroundAudioEnabled: model.backgroundAudioEnabled
             ),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
-        )
-        ucc.addUserScript(script)
+        ))
         config.userContentController = ucc
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -161,7 +175,6 @@ struct YouTubeWebView: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .automatic
-        webView.scrollView.decelerationRate = .normal
         webView.isOpaque = true
         webView.backgroundColor = UIColor(red: 0.031, green: 0.035, blue: 0.055, alpha: 1.0)
         webView.scrollView.backgroundColor = webView.backgroundColor
@@ -174,7 +187,7 @@ struct YouTubeWebView: UIViewRepresentable {
         model.webView = webView
 
         WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "LumenYouTubeAdBlockerV2",
+            forIdentifier: "LumenYouTubeAdBlockerV3",
             encodedContentRuleList: AdBlockEngine.contentBlockerJSON
         ) { ruleList, _ in
             DispatchQueue.main.async {
@@ -190,9 +203,7 @@ struct YouTubeWebView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {
-        // Avoid calling evaluateJavaScript on every SwiftUI layout pass for maximum smoothness
-    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let model: LumenWebModel
@@ -203,7 +214,7 @@ struct YouTubeWebView: UIViewRepresentable {
 
         @objc func handleRefresh(_ sender: UIRefreshControl) {
             model.webView?.reload()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 sender.endRefreshing()
             }
         }
@@ -212,15 +223,39 @@ struct YouTubeWebView: UIViewRepresentable {
             guard message.name == "lumenBridge",
                   let body = message.body as? [String: Any],
                   let type = body["type"] as? String else { return }
-            if type == "toast", let text = body["message"] as? String {
-                model.showToast(text)
+
+            DispatchQueue.main.async {
+                switch type {
+                case "watchVideo":
+                    if let vid = body["videoId"] as? String {
+                        self.model.handleWatchVideo(vid)
+                    }
+                case "leaveWatch":
+                    self.model.handleLeaveWatch()
+                case "enterShorts":
+                    self.model.handleEnterShorts()
+                case "seek":
+                    if let sec = body["seconds"] as? Double {
+                        self.model.nativePlayer.seek(to: sec)
+                    } else if let secInt = body["seconds"] as? Int {
+                        self.model.nativePlayer.seek(to: Double(secInt))
+                    }
+                case "toast":
+                    if let msg = body["message"] as? String {
+                        self.model.showToast(msg)
+                    }
+                default:
+                    break
+                }
             }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             DispatchQueue.main.async {
-                self.model.canGoBack = webView.canGoBack
-                self.model.syncScriptConfig()
+                self.model.syncConfig()
+                if self.model.nativePlayer.isVisible && !self.model.nativePlayer.isMinimized {
+                    self.model.setWebNativePlayerFlag(true)
+                }
             }
         }
 
