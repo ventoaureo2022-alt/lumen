@@ -164,6 +164,15 @@ jobs:
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
             build
 
+      - name: Verify compiled Info.plist & LaunchScreen.storyboardc (Pro Max Full-Screen + Audio BG)
+        run: |
+          APP_DIR="ios/build/Build/Products/Release-iphoneos/Lumen.app"
+          plutil -p "$APP_DIR/Info.plist"
+          ls -la "$APP_DIR"
+          test -d "$APP_DIR/LaunchScreen.storyboardc"
+          plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
+          plutil -p "$APP_DIR/Info.plist" | grep -q "audio"
+
       - name: Package Lumen.ipa
         run: |
           mkdir -p dist/Payload
@@ -182,7 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.1-ios --yes || true
-          gh release create v1.1-ios Lumen.ipa \
-            --title "Lumen iOS v1.1" \
-            --notes "Proporciones nativas pantalla completa para iPhone Pro Max, diseño Liquid Glass sin doble barra, PiP automático al salir de la app y rendimiento optimizado a 120fps."
+          gh release delete v1.2-ios --yes || true
+          gh release create v1.2-ios Lumen.ipa \
+            --title "Lumen iOS v1.2" \
+            --notes "Corregido el bug de XcodeGen que borraba LaunchScreen y UIBackgroundModes: ahora corre a resolución nativa completa en iPhone 18 Pro Max sin bandas negras y con PiP/audio en 2º plano nativo."
