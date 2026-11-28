@@ -14,7 +14,14 @@ enum PlayerState: Equatable {
     case pip
 }
 
-// MARK: - LumenPlayerManager (Serialized Queue, Single Reused AVPlayer, Zero-Freeze Switching)
+// MARK: - Isolated High-Frequency Playback Clock (Zero Full-App SwiftUI Redraws!)
+
+final class LumenPlaybackClock: ObservableObject {
+    @Published var currentTime: Double = 0
+    @Published var duration: Double = 0
+}
+
+// MARK: - LumenPlayerManager (Zero-Deadlock Quality Switching, Non-Blocking Startup, Single AVPlayer)
 
 final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureControllerDelegate {
     @Published private(set) var state: PlayerState = .hidden
@@ -26,14 +33,13 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     @Published private(set) var currentVideoId: String?
     @Published private(set) var currentTitle: String = ""
     @Published private(set) var currentAuthor: String = ""
-    @Published private(set) var currentTime: Double = 0
-    @Published private(set) var duration: Double = 0
     @Published var selectedQuality: VideoQuality = .p720
     @Published private(set) var activeQualityBadge: String = "720p"
-    @Published private(set) var actualVideoSize: CGSize = .zero
     @Published private(set) var availableQualities: [VideoQuality] = [.p1080, .p720, .p480, .p360, .auto]
 
-    // Derived single-source-of-truth helpers
+    /// High-frequency clock isolated from ContentView / WebView / Dock so UI runs at locked 120Hz!
+    let clock = LumenPlaybackClock()
+
     var isVisible: Bool { state != .hidden }
     var isMini: Bool { state == .mini }
     var isExpanded: Bool { state == .expanded }
@@ -42,12 +48,10 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     var showsExpandedSurface: Bool { state == .expanded || state == .fullscreen || state == .pip }
     var isPiPSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
-    // Single reused AVPlayer & PiP controller
     let player = AVPlayer()
     private(set) var pipController: AVPictureInPictureController?
     weak var playerLayerView: LumenPlayerLayerView?
 
-    // Serialized lifecycle state & generation tokens
     private var generation: UInt64 = 0
     private var qualityDebounceWork: DispatchWorkItem?
     private var transitionGuardWork: DispatchWorkItem?
@@ -58,11 +62,14 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     private let fallbackLoader = FallbackHLSResourceLoader()
     private var currentResolvedStream: ResolvedYouTubeStream?
     private var loadedQuality: VideoQuality?
-    private var usedDirectFallback = false
+    private var didRefreshStreamOnFailure = false
     private var didHandleReadyForItem = false
+    private var actualVideoSize: CGSize = .zero
 
     private var resolveTask: Task<Void, Never>?
+    private var sponsorTask: Task<Void, Never>?
     private var loadItemTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var trackSizeTask: Task<Void, Never>?
 
@@ -85,7 +92,6 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     private var lastReportedHistorySecond: Double = -10
     private var currentArtwork: MPMediaItemArtwork?
 
-    // Callbacks to LumenWebModel
     var onToast: ((String) -> Void)?
     var onWebPlayerVisibilityChange: ((Bool) -> Void)?
     var onPlaybackStateChanged: ((Bool) -> Void)?
@@ -107,7 +113,9 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         transitionGuardWork?.cancel()
         stallWatchdogWork?.cancel()
         resolveTask?.cancel()
+        sponsorTask?.cancel()
         loadItemTask?.cancel()
+        prefetchTask?.cancel()
         artworkTask?.cancel()
         trackSizeTask?.cancel()
         if let obs = timeObserver { player.removeTimeObserver(obs) }
@@ -121,9 +129,14 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     // MARK: - Layer & PiP Binding
 
     func attachPlayerLayerView(_ view: LumenPlayerLayerView) {
-        view.playerLayer.videoGravity = (state == .fullscreen && isAspectFill) ? .resizeAspectFill : .resizeAspect
+        let targetGravity: AVLayerVideoGravity = (state == .fullscreen && isAspectFill) ? .resizeAspectFill : .resizeAspect
+        if view.playerLayer.videoGravity != targetGravity {
+            view.playerLayer.videoGravity = targetGravity
+        }
         if playerLayerView === view && pipController != nil {
-            pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiPEnabled
+            if pipController?.canStartPictureInPictureAutomaticallyFromInline != autoPiPEnabled {
+                pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiPEnabled
+            }
             return
         }
         playerLayerView = view
@@ -148,7 +161,6 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         playbackRate: Double,
         preferredQuality: VideoQuality
     ) {
-        // Same video already active -> expand without touching AVPlayerItem or CMTime
         if currentVideoId == videoId && isVisible {
             if state == .mini {
                 expandFromMini(triggerRouteSync: false)
@@ -164,13 +176,13 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         currentVideoId = videoId
         currentResolvedStream = nil
         loadedQuality = nil
-        usedDirectFallback = false
+        didRefreshStreamOnFailure = false
         sponsorSegments = []
         skippedSponsorIDs = []
         lastReportedHistorySecond = -10
-        currentTime = 0
+        clock.currentTime = 0
+        clock.duration = 0
         lastValidTimeSeconds = 0
-        duration = 0
         actualVideoSize = .zero
         isPausedByUser = false
         isAspectFill = false
@@ -184,22 +196,30 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         LocalHLSServer.shared.startIfNeeded()
         AudioSessionManager.shared.ensureActive()
 
-        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.86)) {
+        withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.88)) {
             state = .expanded
             isLoading = true
         }
         onWebPlayerVisibilityChange?(true)
 
+        // Fire-and-forget SponsorBlock fetch so it NEVER delays video playback by even 1ms!
+        if sponsorBlock {
+            sponsorTask = Task { [weak self] in
+                let segments = await SponsorBlockClient.fetchSegments(videoId: videoId)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self = self, self.currentVideoId == videoId else { return }
+                    self.sponsorSegments = segments
+                }
+            }
+        }
+
         resolveTask = Task { [weak self] in
-            async let streamTask = YouTubeNativeExtractor.resolveStream(videoId: videoId)
-            async let sbTask = SponsorBlockClient.fetchSegments(videoId: videoId)
-            let resolved = await streamTask
-            let segments = await sbTask
+            let resolved = await YouTubeNativeExtractor.resolveStream(videoId: videoId)
             guard !Task.isCancelled else { return }
 
             await MainActor.run { [weak self] in
                 guard let self = self, self.generation == token else { return }
-                self.sponsorSegments = segments
                 guard let resolved = resolved else {
                     self.isLoading = false
                     self.state = .hidden
@@ -230,7 +250,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         activeQualityBadge = quality.shortBadge
 
         guard let stream = currentResolvedStream, isVisible else { return }
-        if loadedQuality == quality && player.currentItem?.status == .readyToPlay {
+        if loadedQuality == quality && player.currentItem?.status == .readyToPlay && player.timeControlStatus == .playing {
             onToast?("Calidad: \(activeQualityBadge)")
             return
         }
@@ -245,7 +265,8 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         qualityDebounceWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self, self.isVisible, self.currentResolvedStream?.videoId == stream.videoId else { return }
-            self.usedDirectFallback = false
+            self.didRefreshStreamOnFailure = false
+            self.isBuffering = true
             let resumeTime: CMTime? = resumeSec > 0.25 ? CMTime(seconds: resumeSec, preferredTimescale: 600) : nil
             self.loadPlayerItemAsync(
                 from: stream,
@@ -256,7 +277,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             )
         }
         qualityDebounceWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(160), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: work)
     }
 
     func minimizeToMini() {
@@ -266,7 +287,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             LumenAppDelegate.applyOrientation(.portrait)
         }
         preservePlaybackAcrossTransition()
-        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.86)) {
+        withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.88)) {
             state = .mini
         }
         onWebPlayerVisibilityChange?(false)
@@ -278,7 +299,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         if triggerRouteSync, let vid = currentVideoId {
             onRequestVideoDetailRoute?(vid)
         }
-        withAnimation(.interactiveSpring(response: 0.32, dampingFraction: 0.86)) {
+        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.88)) {
             state = .expanded
         }
         onWebPlayerVisibilityChange?(true)
@@ -287,7 +308,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     func enterFullscreen() {
         guard isVisible, state != .fullscreen else { return }
         preservePlaybackAcrossTransition()
-        withAnimation(.interactiveSpring(response: 0.32, dampingFraction: 0.88)) {
+        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.88)) {
             state = .fullscreen
         }
         LumenAppDelegate.applyOrientation(.landscape)
@@ -301,7 +322,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         if let vid = currentVideoId {
             onRequestVideoDetailRoute?(vid)
         }
-        withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.88)) {
+        withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.88)) {
             state = .expanded
         }
         LumenAppDelegate.applyOrientation(.portrait)
@@ -309,11 +330,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     }
 
     func toggleFullscreen() {
-        if state == .fullscreen {
-            exitFullscreen()
-        } else {
-            enterFullscreen()
-        }
+        if state == .fullscreen { exitFullscreen() } else { enterFullscreen() }
     }
 
     func toggleAspectFill() {
@@ -323,8 +340,6 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         onToast?(isAspectFill ? "Pantalla panorámica completa" : "Ajuste original 16:9")
     }
 
-    /// Compact PiP: shrinks source layer to 160x90 before starting PiP so iOS opens a sleek compact window
-    /// even with Display Zoom active, while keeping the active AVPlayerItem & CMTime intact.
     func startPictureInPicture() {
         guard let pip = pipController, pip.isPictureInPicturePossible else {
             onToast?("PiP no disponible todavía")
@@ -369,8 +384,8 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
 
     func seek(to seconds: Double) {
         guard isVisible else { return }
-        let clamped = max(0, duration > 0 ? min(seconds, duration) : seconds)
-        currentTime = clamped
+        let clamped = max(0, clock.duration > 0 ? min(seconds, clock.duration) : seconds)
+        clock.currentTime = clamped
         lastValidTimeSeconds = clamped
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player.currentItem?.cancelPendingSeeks()
@@ -382,7 +397,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
 
     func seekBy(_ delta: Double) {
         let now = CMTimeGetSeconds(player.currentTime())
-        seek(to: (now.isFinite ? now : currentTime) + delta)
+        seek(to: (now.isFinite ? now : clock.currentTime) + delta)
     }
 
     func pause() {
@@ -412,7 +427,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     func close() {
         if let vid = currentVideoId {
             let sec = CMTimeGetSeconds(player.currentTime())
-            if sec.isFinite && sec > 1.0 { onHistoryPing?(vid, sec, duration, false) }
+            if sec.isFinite && sec > 1.0 { onHistoryPing?(vid, sec, clock.duration, false) }
         }
         if state == .fullscreen {
             LumenAppDelegate.applyOrientation(.portrait)
@@ -436,21 +451,21 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         currentArtwork = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
 
-        withAnimation(.easeOut(duration: 0.18)) {
+        withAnimation(.easeOut(duration: 0.16)) {
             state = .hidden
             isLoading = false
             isBuffering = false
             isPlaying = false
-            currentTime = 0
-            lastValidTimeSeconds = 0
-            duration = 0
-            actualVideoSize = .zero
         }
+        clock.currentTime = 0
+        clock.duration = 0
+        lastValidTimeSeconds = 0
+        actualVideoSize = .zero
         currentVideoId = nil
         onWebPlayerVisibilityChange?(false)
     }
 
-    // MARK: - Private Asset Loading & Stall Recovery
+    // MARK: - Private Asset Loading & Self-Healing Quality Switching
 
     private func nextGeneration() -> UInt64 {
         generation &+= 1
@@ -467,8 +482,12 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         cancelStallWatchdog()
         resolveTask?.cancel()
         resolveTask = nil
+        sponsorTask?.cancel()
+        sponsorTask = nil
         loadItemTask?.cancel()
         loadItemTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
         trackSizeTask?.cancel()
         trackSizeTask = nil
         statusObserver?.invalidate()
@@ -491,6 +510,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         forceDirectFallback: Bool = false
     ) {
         loadItemTask?.cancel()
+        prefetchTask?.cancel()
         trackSizeTask?.cancel()
         statusObserver?.invalidate()
         statusObserver = nil
@@ -552,7 +572,17 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
                 }
             }
 
-            guard !Task.isCancelled, let finalAsset = asset else { return }
+            guard !Task.isCancelled else { return }
+
+            guard let finalAsset = asset else {
+                // Self-healing: if URLs expired or failed to synthesize, re-resolve fresh stream once!
+                await MainActor.run { [weak self] in
+                    guard let self = self, self.generation == token else { return }
+                    self.recoverByRefreshingStream(quality: quality, seekTo: seekTo, shouldPlay: shouldPlay)
+                }
+                return
+            }
+
             let finalBadge = resolvedBadge
 
             await MainActor.run { [weak self] in
@@ -574,10 +604,37 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
                 if showQualityToast {
                     self.onToast?("Calidad: \(finalBadge)")
                 }
-                AdaptiveHLSSynthesizer.prefetchQualities(
+                self.prefetchTask = AdaptiveHLSSynthesizer.prefetchQualities(
                     for: resolved,
                     excluding: quality,
                     session: YouTubeNativeExtractor.session
+                )
+            }
+        }
+    }
+
+    private func recoverByRefreshingStream(quality: VideoQuality, seekTo: CMTime?, shouldPlay: Bool) {
+        guard !didRefreshStreamOnFailure, let vid = currentVideoId else {
+            isLoading = false
+            isBuffering = false
+            return
+        }
+        didRefreshStreamOnFailure = true
+        let token = generation
+        resolveTask?.cancel()
+        resolveTask = Task { [weak self] in
+            let fresh = await YouTubeNativeExtractor.resolveStream(videoId: vid)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self = self, self.generation == token, let fresh = fresh else { return }
+                self.currentResolvedStream = fresh
+                self.availableQualities = fresh.availableQualities
+                self.loadPlayerItemAsync(
+                    from: fresh,
+                    quality: quality,
+                    seekTo: seekTo,
+                    shouldPlay: shouldPlay,
+                    showQualityToast: false
                 )
             }
         }
@@ -598,13 +655,12 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         presentationSizeObserver = nil
 
         activeQualityBadge = resolvedBadge
+        actualVideoSize = .zero
 
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 16.0
-        item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
-        if quality != .auto {
-            item.preferredMaximumResolution = quality.maxResolution
-        }
+        item.preferredForwardBufferDuration = 12.0
+        // NOTE: Do NOT set preferredMaximumResolution on already-filtered single-variant playlists,
+        // otherwise vertical/ultrawide videos can be rejected by AVPlayer!
 
         let titleMeta = AVMutableMetadataItem()
         titleMeta.identifier = .commonIdentifierTitle
@@ -614,38 +670,44 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         artistMeta.value = resolved.author as NSString
         item.externalMetadata = [titleMeta, artistMeta]
 
+        // Queue start time directly on AVPlayerItem BEFORE attaching to AVPlayer:
+        // AVPlayer jumps directly to the target segment without downloading segment 0 or deadlocking at rate=0!
+        if let target = seekTo, CMTimeGetSeconds(target) > 0.25 {
+            let tol = CMTime(seconds: 0.2, preferredTimescale: 600)
+            item.seek(to: target, toleranceBefore: tol, toleranceAfter: tol, completionHandler: nil)
+        }
+
         didHandleReadyForItem = false
         statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] observedItem, _ in
             DispatchQueue.main.async {
                 guard let self = self, self.generation == token else { return }
-                if observedItem.status == .failed && !self.usedDirectFallback, let stream = self.currentResolvedStream {
-                    self.usedDirectFallback = true
-                    self.loadPlayerItemAsync(
-                        from: stream,
-                        quality: self.selectedQuality,
-                        seekTo: seekTo,
-                        shouldPlay: shouldPlay,
-                        showQualityToast: false,
-                        forceDirectFallback: true
-                    )
+                if observedItem.status == .failed {
+                    self.recoverByRefreshingStream(quality: self.selectedQuality, seekTo: seekTo, shouldPlay: shouldPlay)
                 } else if observedItem.status == .readyToPlay && !self.didHandleReadyForItem {
                     self.didHandleReadyForItem = true
                     if observedItem.duration.seconds.isFinite && observedItem.duration.seconds > 0 {
-                        self.duration = observedItem.duration.seconds
+                        self.clock.duration = observedItem.duration.seconds
                     }
                     self.syncRealResolutionBadge(from: observedItem, loadTrackFallback: true)
                     self.updateNowPlayingPlaybackState()
 
-                    if let target = seekTo, CMTimeGetSeconds(target) > 0.25 {
-                        let tol = CMTime(seconds: 0.15, preferredTimescale: 600)
-                        self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
-                            DispatchQueue.main.async {
-                                guard let self = self, self.generation == token, shouldPlay, !self.isPausedByUser else { return }
-                                AudioSessionManager.shared.ensureActive()
-                                self.player.playImmediately(atRate: self.preferredRate)
+                    // Verify seek landed near target; issue corrective seek only if stream started at 0:00
+                    if let target = seekTo, CMTimeGetSeconds(target) > 0.5 {
+                        let curSec = CMTimeGetSeconds(observedItem.currentTime())
+                        if !curSec.isFinite || abs(curSec - CMTimeGetSeconds(target)) > 1.5 {
+                            let tol = CMTime(seconds: 0.2, preferredTimescale: 600)
+                            self.player.seek(to: target, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
+                                DispatchQueue.main.async {
+                                    guard let self = self, self.generation == token, shouldPlay, !self.isPausedByUser else { return }
+                                    AudioSessionManager.shared.ensureActive()
+                                    self.player.playImmediately(atRate: self.preferredRate)
+                                }
                             }
+                            return
                         }
-                    } else if shouldPlay && !self.isPausedByUser {
+                    }
+
+                    if shouldPlay && !self.isPausedByUser && self.player.timeControlStatus != .playing {
                         AudioSessionManager.shared.ensureActive()
                         self.player.playImmediately(atRate: self.preferredRate)
                     }
@@ -660,15 +722,12 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             }
         }
 
-        // When switching quality mid-video, pause before replacing so frame 0:00 never flashes before seek completes
-        if seekTo != nil {
-            player.pause()
-        }
+        // Attach to the single reused AVPlayer and immediately engage playback (NEVER deadlock paused at rate=0!)
         player.replaceCurrentItem(with: item)
         if #available(iOS 16.0, *) { player.defaultRate = preferredRate }
         pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiPEnabled
 
-        if shouldPlay && !isPausedByUser && seekTo == nil {
+        if shouldPlay && !isPausedByUser {
             AudioSessionManager.shared.ensureActive()
             player.playImmediately(atRate: preferredRate)
         }
@@ -687,7 +746,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             }
         }
         transitionGuardWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(220), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200), execute: work)
     }
 
     private func syncLayerLayoutAfterTransition() {
@@ -721,22 +780,23 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
                     self.cancelStallWatchdog()
                 } else if waiting && self.isVisible && !self.isLoading && !self.isPausedByUser {
                     self.armStallWatchdog()
-                } else if status == .paused {
+                } else if status == .paused && self.isPausedByUser {
                     self.cancelStallWatchdog()
                 }
             }
         }
 
-        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        // 0.35s clock tick updates ONLY isolated `clock` (ZERO re-renders of ContentView/WebView/Dock!)
+        let interval = CMTime(seconds: 0.35, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             guard let self = self else { return }
             let sec = CMTimeGetSeconds(time)
             guard sec.isFinite && sec >= 0 else { return }
 
-            self.currentTime = sec
+            self.clock.currentTime = sec
             if sec > 0.2 { self.lastValidTimeSeconds = sec }
             if let dur = self.player.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
-                if abs(self.duration - dur) > 0.5 { self.duration = dur }
+                if abs(self.clock.duration - dur) > 0.5 { self.clock.duration = dur }
             }
 
             if self.isPlaying && abs(sec - self.stallReferenceTimeSeconds) >= 0.35 {
@@ -762,7 +822,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             }
 
             if let vid = self.currentVideoId, self.isPlaying {
-                let validDur = self.duration > 0 ? self.duration : 0
+                let validDur = self.clock.duration > 0 ? self.clock.duration : 0
                 if (self.lastReportedHistorySecond < 0 && sec >= 1.5) || (sec - self.lastReportedHistorySecond >= 12.0) {
                     let isInitial = self.lastReportedHistorySecond < 0
                     self.lastReportedHistorySecond = sec
@@ -804,7 +864,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
     private func armStallWatchdog() {
         stallWatchdogWork?.cancel()
         let token = generation
-        stallReferenceTimeSeconds = max(currentTime, lastValidTimeSeconds)
+        stallReferenceTimeSeconds = max(clock.currentTime, lastValidTimeSeconds)
 
         let work = DispatchWorkItem { [weak self] in
             guard let self = self,
@@ -812,7 +872,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
                   self.isVisible,
                   !self.isLoading,
                   !self.isPausedByUser,
-                  self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+                  self.player.timeControlStatus != .playing else { return }
 
             let nowSec = CMTimeGetSeconds(self.player.currentTime())
             let liveSec = (nowSec.isFinite && nowSec > 0) ? nowSec : self.lastValidTimeSeconds
@@ -827,22 +887,16 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             if self.stallRecoveryAttempts == 1, let item = self.player.currentItem, item.status == .readyToPlay {
                 item.cancelPendingSeeks()
                 AudioSessionManager.shared.ensureActive()
-                self.player.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                let tol = CMTime(seconds: 0.2, preferredTimescale: 600)
+                self.player.seek(to: targetTime, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
                     DispatchQueue.main.async {
                         guard let self = self, self.generation == token, !self.isPausedByUser else { return }
                         self.player.playImmediately(atRate: self.preferredRate)
                     }
                 }
                 self.armStallWatchdog()
-            } else if self.stallRecoveryAttempts <= 2, let stream = self.currentResolvedStream {
-                self.loadPlayerItemAsync(
-                    from: stream,
-                    quality: self.selectedQuality,
-                    seekTo: targetTime,
-                    shouldPlay: true,
-                    showQualityToast: false,
-                    forceDirectFallback: false
-                )
+            } else if self.stallRecoveryAttempts == 2 {
+                self.recoverByRefreshingStream(quality: self.selectedQuality, seekTo: targetTime, shouldPlay: true)
             }
         }
         stallWatchdogWork = work
@@ -858,7 +912,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         guard let item = item else { return }
         let size = item.presentationSize
         if size.height > 60 {
-            if actualVideoSize != size { actualVideoSize = size }
+            actualVideoSize = size
             let realBadge = VideoQuality.badge(forDecodedHeight: Int(size.height.rounded()))
             if activeQualityBadge != realBadge { activeQualityBadge = realBadge }
             return
@@ -870,7 +924,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             if let trackSize = try? await videoTrack.load(.naturalSize), trackSize.height > 60 {
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
-                    if self.actualVideoSize != trackSize { self.actualVideoSize = trackSize }
+                    self.actualVideoSize = trackSize
                     let realBadge = VideoQuality.badge(forDecodedHeight: Int(trackSize.height.rounded()))
                     if self.activeQualityBadge != realBadge { self.activeQualityBadge = realBadge }
                 }
@@ -933,7 +987,7 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
         if let art = currentArtwork { info[MPMediaItemPropertyArtwork] = art }
         let elapsed = CMTimeGetSeconds(player.currentTime())
         if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
-        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if clock.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = clock.duration }
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(preferredRate) : 0.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
@@ -1014,7 +1068,6 @@ final class LumenPlayerManager: NSObject, ObservableObject, AVPictureInPictureCo
             self.isCompactPiPAnchor = false
 
             if !restored {
-                // User closed PiP with "X" -> stop audio immediately (Native + WebView)
                 self.pause()
                 self.onPiPClosedPauseWebView?()
                 if self.state == .pip {

@@ -111,11 +111,13 @@ final class LumenWebModel: ObservableObject {
             preferredQuality: initialQuality
         )
 
-        playerCancellable = playerManager.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async {
+        // Subscribe ONLY to structural PlayerState changes — NEVER to high-frequency playback ticks!
+        playerCancellable = playerManager.$state
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
-        }
         playerManager.onToast = { [weak self] msg in
             self?.showToast(msg)
         }
@@ -544,16 +546,28 @@ struct YouTubeWebView: UIViewRepresentable {
 
         model.webView = webView
 
-        WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "LumenYouTubeAdBlockerV6",
-            encodedContentRuleList: AdBlockEngine.contentBlockerJSON
-        ) { ruleList, _ in
+        let ruleId = "LumenYouTubeAdBlockerV6"
+        let loadHome: (WKContentRuleList?) -> Void = { ruleList in
             DispatchQueue.main.async {
                 if let ruleList = ruleList, self.model.adBlockEnabled {
                     webView.configuration.userContentController.add(ruleList)
                 }
                 if let url = URL(string: "https://m.youtube.com") {
                     webView.load(URLRequest(url: url))
+                }
+            }
+        }
+
+        // Instant cached lookup (<2ms) on warm launches; compile only on first run!
+        WKContentRuleListStore.default().lookUpContentRuleList(forIdentifier: ruleId) { cachedList, _ in
+            if let cachedList = cachedList {
+                loadHome(cachedList)
+            } else {
+                WKContentRuleListStore.default().compileContentRuleList(
+                    forIdentifier: ruleId,
+                    encodedContentRuleList: AdBlockEngine.contentBlockerJSON
+                ) { compiledList, _ in
+                    loadHome(compiledList)
                 }
             }
         }

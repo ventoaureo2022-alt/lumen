@@ -54,16 +54,6 @@ enum VideoQuality: String, CaseIterable, Identifiable {
         }
     }
 
-    var maxResolution: CGSize {
-        switch self {
-        case .p1080: return CGSize(width: 1920, height: 1080)
-        case .p720:  return CGSize(width: 1280, height: 720)
-        case .p480:  return CGSize(width: 854, height: 480)
-        case .p360:  return CGSize(width: 640, height: 360)
-        case .auto:  return .zero
-        }
-    }
-
     static func badge(forDecodedHeight height: Int) -> String {
         switch height {
         case ..<200:      return "144p"
@@ -78,7 +68,7 @@ enum VideoQuality: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Self-Healing Loopback HLS Server (127.0.0.1)
+// MARK: - Self-Healing Loopback HLS Server (127.0.0.1, Full HTTP Framing & Byte-Range Support)
 
 final class LocalHLSServer: @unchecked Sendable {
     static let shared = LocalHLSServer()
@@ -107,9 +97,9 @@ final class LocalHLSServer: @unchecked Sendable {
         queue.async { [weak self] in
             self?.startLocked(forceRestart: true)
         }
-        for _ in 0..<14 {
+        for _ in 0..<16 {
             if isReady { return true }
-            try? await Task.sleep(nanoseconds: 25_000_000)
+            try? await Task.sleep(nanoseconds: 20_000_000)
         }
         return isReady
     }
@@ -162,7 +152,7 @@ final class LocalHLSServer: @unchecked Sendable {
             let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
             playlists[token] = Data(m3u8.utf8)
             order.append(token)
-            while order.count > 64 {
+            while order.count > 128 {
                 let evicted = order.removeFirst()
                 playlists.removeValue(forKey: evicted)
             }
@@ -182,42 +172,86 @@ final class LocalHLSServer: @unchecked Sendable {
             if case .failed = state { connection.cancel() }
         }
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, _, err in
+        readRequest(connection: connection, buffer: Data())
+    }
+
+    private func readRequest(connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, err in
             guard let self = self, err == nil else {
                 connection.cancel()
                 return
             }
-            let reqText = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let firstLine = reqText.components(separatedBy: "\r\n").first ?? ""
+            var accumulated = buffer
+            if let chunk = data, !chunk.isEmpty {
+                accumulated.append(chunk)
+            }
+
+            let reqText = String(data: accumulated, encoding: .utf8) ?? ""
+            if !reqText.contains("\r\n\r\n") && !isComplete && accumulated.count < 16384 {
+                self.readRequest(connection: connection, buffer: accumulated)
+                return
+            }
+
+            let lines = reqText.components(separatedBy: "\r\n")
+            let firstLine = lines.first ?? ""
             let parts = firstLine.split(separator: " ")
             let method = parts.first.map(String.init) ?? "GET"
-            let path = parts.count >= 2 ? String(parts[1]) : ""
+            let rawPath = parts.count >= 2 ? String(parts[1]) : ""
+            let path = rawPath.split(separator: "?").first.map(String.init) ?? rawPath
 
             let token: String? = {
                 guard path.hasPrefix("/hls/"), path.hasSuffix(".m3u8") else { return nil }
                 return String(path.dropFirst(5).dropLast(5))
             }()
 
-            if let token = token, let body = self.playlists[token] {
-                let header = [
-                    "HTTP/1.1 200 OK",
-                    "Content-Type: application/vnd.apple.mpegurl; charset=utf-8",
-                    "Content-Length: \(body.count)",
-                    "Cache-Control: no-store",
-                    "Connection: close",
-                    "", ""
-                ].joined(separator: "\r\n")
-                var response = Data(header.utf8)
-                if method != "HEAD" { response.append(body) }
-                connection.send(content: response, completion: .contentProcessed { _ in
-                    connection.cancel()
-                })
-            } else {
+            guard let token = token, let body = self.playlists[token] else {
                 let notFound = Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
-                connection.send(content: notFound, completion: .contentProcessed { _ in
-                    connection.cancel()
-                })
+                connection.send(content: notFound, completion: .contentProcessed { _ in connection.cancel() })
+                return
             }
+
+            // Support HTTP Byte-Range probes if AVFoundation sends Range: bytes=start-end
+            if let rangeHeader = lines.first(where: { $0.lowercased().hasPrefix("range:") }),
+               let eqIdx = rangeHeader.range(of: "bytes="),
+               body.count > 0 {
+                let spec = rangeHeader[eqIdx.upperBound...].trimmingCharacters(in: .whitespaces)
+                let bounds = spec.split(separator: "-", omittingEmptySubsequences: false)
+                if bounds.count == 2, let start = Int(bounds[0]), start >= 0, start < body.count {
+                    let end = min(Int(bounds[1]) ?? (body.count - 1), body.count - 1)
+                    if end >= start {
+                        let slice = body.subdata(in: start..<(end + 1))
+                        let header = [
+                            "HTTP/1.1 206 Partial Content",
+                            "Content-Type: application/vnd.apple.mpegurl; charset=utf-8",
+                            "Accept-Ranges: bytes",
+                            "Content-Range: bytes \(start)-\(end)/\(body.count)",
+                            "Content-Length: \(slice.count)",
+                            "Cache-Control: no-store",
+                            "Connection: close",
+                            "", ""
+                        ].joined(separator: "\r\n")
+                        var response = Data(header.utf8)
+                        if method != "HEAD" { response.append(slice) }
+                        connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+                        return
+                    }
+                }
+            }
+
+            let header = [
+                "HTTP/1.1 200 OK",
+                "Content-Type: application/vnd.apple.mpegurl; charset=utf-8",
+                "Accept-Ranges: bytes",
+                "Content-Length: \(body.count)",
+                "Cache-Control: no-store",
+                "Connection: close",
+                "", ""
+            ].joined(separator: "\r\n")
+            var response = Data(header.utf8)
+            if method != "HEAD" { response.append(body) }
+            connection.send(content: response, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
         }
     }
 }
@@ -303,7 +337,7 @@ actor AdaptiveSidxCache {
     func segments(forKey key: String) -> [SidxSegment]? { cache[key] }
 
     func store(_ segments: [SidxSegment], forKey key: String) {
-        if cache.count > 64, let first = cache.keys.first {
+        if cache.count > 96, let first = cache.keys.first {
             cache.removeValue(forKey: first)
         }
         cache[key] = segments
@@ -469,16 +503,17 @@ enum AdaptiveHLSSynthesizer {
         return LocalHLSServer.shared.registerPlaylist(masterM3U8)
     }
 
-    /// Background prefetch of tiny `sidx` index ranges (~2-4 KB) for adjacent qualities
-    /// so user-initiated quality switches complete from RAM in < 400ms.
+    /// Delayed low-priority background prefetch of tiny `sidx` index ranges (~2-4 KB)
+    /// Waits 1.2s so initial video playback gets 100% of bandwidth first.
     static func prefetchQualities(
         for stream: ResolvedYouTubeStream,
         excluding activeQuality: VideoQuality,
         session: URLSession
-    ) {
-        guard stream.hlsMaster == nil, !stream.adaptiveVideos.isEmpty else { return }
+    ) -> Task<Void, Never>? {
+        guard stream.hlsMaster == nil, !stream.adaptiveVideos.isEmpty else { return nil }
         let candidates: [VideoQuality] = [.p1080, .p720, .p480, .p360].filter { $0 != activeQuality }
-        Task.detached(priority: .utility) {
+        return Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
             for q in candidates {
                 guard !Task.isCancelled, let vid = stream.bestAdaptiveVideo(for: q) else { continue }
                 _ = await fetchSegments(
@@ -689,7 +724,7 @@ enum SponsorBlockClient {
         let cats = "%5B%22sponsor%22%2C%22selfpromo%22%2C%22intro%22%2C%22outro%22%5D"
         guard let url = URL(string: "https://sponsor.ajay.app/api/skipSegments?videoID=\(videoId)&categories=\(cats)") else { return [] }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 2.5
+        req.timeoutInterval = 2.0
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
@@ -712,9 +747,9 @@ enum YouTubeNativeExtractor {
 
     static let session: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.timeoutIntervalForRequest = 6.0
+        cfg.timeoutIntervalForRequest = 5.5
         cfg.timeoutIntervalForResource = 12
-        cfg.httpMaximumConnectionsPerHost = 8
+        cfg.httpMaximumConnectionsPerHost = 10
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
     }()
@@ -786,7 +821,7 @@ enum YouTubeNativeExtractor {
         ]
         var req = URLRequest(url: endpoint)
         req.httpMethod = "POST"
-        req.timeoutInterval = 6.0
+        req.timeoutInterval = 5.5
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(profile.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue(profile.clientHeaderId, forHTTPHeaderField: "X-Youtube-Client-Name")
@@ -906,7 +941,7 @@ enum YouTubeNativeExtractor {
 
     private static func fetchAndParseHLSMaster(url: URL, userAgent: String) async -> ParsedHLSMaster? {
         var req = URLRequest(url: url)
-        req.timeoutInterval = 5
+        req.timeoutInterval = 4.5
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         do {
             let (data, resp) = try await session.data(for: req)

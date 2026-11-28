@@ -59,7 +59,6 @@ enum AdBlockEngine {
           const RECENT_HISTORY_KEY = '__lumen_recent_history_v1';
           let historyDirtyForProfileTab = false;
           let shortsRafId = 0;
-          let watchChipsRafId = 0;
 
           function send(payload) {
             try { window.webkit.messageHandlers.lumenBridge.postMessage(payload); } catch (e) {}
@@ -244,14 +243,12 @@ enum AdBlockEngine {
                 margin-top: 0 !important;
               }
 
-              /* Crisp Liquid Glass feed filter chips on Home / Subscriptions */
+              /* Fast opaque feed filter chips (no heavy web backdrop-filter blur during 120Hz scroll) */
               ytm-browse ytm-feed-filter-chip-bar-renderer,
               ytm-browse .feed-filter-chip-bar-renderer,
               ytm-browse .chip-bar-container {
                 top: 0 !important;
-                background: rgba(8, 9, 14, 0.92) !important;
-                backdrop-filter: blur(18px) !important;
-                -webkit-backdrop-filter: blur(18px) !important;
+                background: rgba(8, 9, 14, 0.97) !important;
               }
 
               /* Bottom clearance so feed cards never clip behind Liquid Glass Dock / Mini-player */
@@ -755,6 +752,18 @@ enum AdBlockEngine {
 
           window.__lumenPauseAllMedia = function() { silenceAllWebMedia(false); };
 
+          // Prevent YouTube's web <video> from downloading/decoding while LumenNativePlayer owns playback
+          try {
+            const origMediaPlay = HTMLMediaElement.prototype.play;
+            HTMLMediaElement.prototype.play = function() {
+              if ((window.__lumenConfig.nativePlayerActive || window.__lumenConfig.nativeAudioBlocking) && !window.__lumenConfig.isShorts) {
+                try { this.pause(); this.muted = true; this.preload = 'none'; } catch (e) {}
+                return Promise.resolve();
+              }
+              return origMediaPlay.apply(this, arguments);
+            };
+          } catch (e) {}
+
           // Single deduplicated media capture listener (prevents dual audio)
           document.addEventListener('play', function(e) {
             const el = e.target;
@@ -873,9 +882,6 @@ enum AdBlockEngine {
             if (window.__lumenConfig.isShorts) {
               if (shortsRafId) return;
               shortsRafId = requestAnimationFrame(() => { shortsRafId = 0; manageShortsSlides(); });
-            } else if (document.documentElement.classList.contains('lumen-watch-route')) {
-              if (watchChipsRafId) return;
-              watchChipsRafId = requestAnimationFrame(() => { watchChipsRafId = 0; unstickWatchChipAncestors(); });
             }
           }, { passive: true });
 

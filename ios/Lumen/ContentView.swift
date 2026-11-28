@@ -37,9 +37,7 @@ private struct SafeAreaObserverView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: ProbeView, context: Context) {
-        uiView.reportCurrentInsets()
-    }
+    func updateUIView(_ uiView: ProbeView, context: Context) {}
 
     final class ProbeView: UIView {
         var onInsetsChanged: ((EdgeInsets) -> Void)?
@@ -169,6 +167,7 @@ struct ContentView: View {
 
                         LumenNativePlayer(
                             model: model,
+                            manager: model.playerManager,
                             screenSize: CGSize(width: screenW, height: screenH),
                             safeInsets: resolvedSafeInsets,
                             inlineHeight: inlineHeight,
@@ -584,7 +583,7 @@ struct SettingsSheet: View {
                         Label("Limpiar caché (mantiene tu cuenta)", systemImage: "trash")
                     }
                 } footer: {
-                    Text("Lumen iOS v3.0 • LumenNativePlayer Engine")
+                    Text("Lumen iOS v3.1 • 120Hz LumenNativePlayer Engine")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 6)
                 }

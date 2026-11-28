@@ -31,7 +31,7 @@ final class LumenPlayerLayerView: UIView {
 }
 
 struct LumenAVPlayerSurface: UIViewRepresentable {
-    @ObservedObject var manager: LumenPlayerManager
+    let manager: LumenPlayerManager
     var autoPiP: Bool
 
     func makeUIView(context: Context) -> LumenPlayerLayerView {
@@ -42,8 +42,6 @@ struct LumenAVPlayerSurface: UIViewRepresentable {
 
     func updateUIView(_ uiView: LumenPlayerLayerView, context: Context) {
         manager.attachPlayerLayerView(uiView)
-        manager.pipController?.canStartPictureInPictureAutomaticallyFromInline = autoPiP
-        uiView.setNeedsLayout()
     }
 }
 
@@ -55,8 +53,8 @@ struct LumenGestureSurface: UIViewRepresentable {
     var onSingleTap: () -> Void
     var onDoubleTapLeft: () -> Void
     var onDoubleTapRight: () -> Void
-    var onPanChanged: (CGPoint, Bool) -> Void          // (translation, isEdgeSwipe)
-    var onPanEnded: (CGPoint, CGPoint, Bool) -> Void   // (translation, velocity, isEdgeSwipe)
+    var onPanChanged: (CGPoint, Bool) -> Void
+    var onPanEnded: (CGPoint, CGPoint, Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -97,8 +95,12 @@ struct LumenGestureSurface: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.parent = self
-        context.coordinator.panRecognizer?.isEnabled = isEnabled
-        context.coordinator.edgePanRecognizer?.isEnabled = isEnabled
+        if context.coordinator.panRecognizer?.isEnabled != isEnabled {
+            context.coordinator.panRecognizer?.isEnabled = isEnabled
+        }
+        if context.coordinator.edgePanRecognizer?.isEnabled != isEnabled {
+            context.coordinator.edgePanRecognizer?.isEnabled = isEnabled
+        }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
@@ -188,10 +190,97 @@ struct AirPlayButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
+// MARK: - Isolated High-Frequency Scrubber & Mini Progress Bar (Zero Parent Redraws!)
+
+private struct LumenScrubberRow: View {
+    @ObservedObject var clock: LumenPlaybackClock
+    @Binding var isScrubbing: Bool
+    let isFullscreen: Bool
+    let coralStart: Color
+    let onSeek: (Double) -> Void
+    let onToggleFullscreen: () -> Void
+    let onEditingStarted: () -> Void
+    let onEditingEnded: () -> Void
+
+    @State private var scrubValue: Double = 0
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(formatTime(isScrubbing ? scrubValue : clock.currentTime))
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.94))
+                .frame(minWidth: 38, alignment: .leading)
+
+            Slider(
+                value: Binding(
+                    get: { isScrubbing ? scrubValue : clock.currentTime },
+                    set: { newVal in scrubValue = newVal }
+                ),
+                in: 0...max(clock.duration, 1),
+                onEditingChanged: { editing in
+                    isScrubbing = editing
+                    if editing {
+                        scrubValue = clock.currentTime
+                        onEditingStarted()
+                    } else {
+                        onSeek(scrubValue)
+                        onEditingEnded()
+                    }
+                }
+            )
+            .tint(coralStart)
+
+            Text(formatTime(clock.duration))
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.76))
+                .frame(minWidth: 38, alignment: .trailing)
+
+            Button {
+                onToggleFullscreen()
+            } label: {
+                Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 34, height: 34)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+            }
+            .accessibilityLabel(isFullscreen ? "Salir de pantalla completa" : "Pantalla completa")
+        }
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded(.down))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%d:%02d", m, s)
+    }
+}
+
+private struct LumenMiniProgressBar: View {
+    @ObservedObject var clock: LumenPlaybackClock
+    let width: CGFloat
+    let coralStart: Color
+    let coralEnd: Color
+
+    var body: some View {
+        let progress: CGFloat = clock.duration > 0
+            ? CGFloat(min(1, max(0, clock.currentTime / clock.duration)))
+            : 0
+        Rectangle()
+            .fill(LinearGradient(colors: [coralStart, coralEnd], startPoint: .leading, endPoint: .trailing))
+            .frame(width: max(0, width * progress), height: 2.5)
+    }
+}
+
 // MARK: - LumenNativePlayer (100% Custom Native Player View for Expanded, Fullscreen & Mini)
 
 struct LumenNativePlayer: View {
     @ObservedObject var model: LumenWebModel
+    @ObservedObject var manager: LumenPlayerManager
     let screenSize: CGSize
     let safeInsets: EdgeInsets
     let inlineHeight: CGFloat
@@ -204,14 +293,11 @@ struct LumenNativePlayer: View {
     @State private var controlsVisible = true
     @State private var controlsHideWork: DispatchWorkItem?
     @State private var isScrubbing = false
-    @State private var scrubValue: Double = 0
     @State private var seekRippleText: String?
 
     private let obsidianBg = Color(red: 0.031, green: 0.035, blue: 0.055)
     private let coralStart = Color(red: 1.0, green: 0.37, blue: 0.23)
     private let coralEnd = Color(red: 1.0, green: 0.16, blue: 0.41)
-
-    private var manager: LumenPlayerManager { model.playerManager }
 
     var body: some View {
         let isFullscreen = manager.isFullscreen
@@ -229,12 +315,8 @@ struct LumenNativePlayer: View {
         let dragMagnitude = max(max(0, dragY), max(0, dragX))
         let interactiveScale: CGFloat = {
             guard isExpandedLike else { return 1.0 }
-            if dragMagnitude > 0 {
-                return max(0.84, 1.0 - (dragMagnitude / 920.0))
-            }
-            if dragY < 0 {
-                return min(1.04, 1.0 + (abs(dragY) / 1200.0))
-            }
+            if dragMagnitude > 0 { return max(0.84, 1.0 - (dragMagnitude / 920.0)) }
+            if dragY < 0 { return min(1.04, 1.0 + (abs(dragY) / 1200.0)) }
             return 1.0
         }()
         let interactiveCornerRadius: CGFloat = isMini ? 20 : min(24, dragMagnitude * 0.18)
@@ -250,7 +332,7 @@ struct LumenNativePlayer: View {
                 .clipShape(RoundedRectangle(cornerRadius: isMini ? 10 : 0, style: .continuous))
                 .offset(x: isMini ? -(miniWidth / 2) + 45 : 0)
 
-            // Layer 2: Interactive 120Hz UIKit Gesture Surface (behind HUD buttons so Menu & buttons never drop touches)
+            // Layer 2: Interactive 120Hz UIKit Gesture Surface
             LumenGestureSurface(
                 isEnabled: !isScrubbing,
                 reserveBottomHeight: isExpandedLike && controlsVisible ? 56 : 0,
@@ -283,21 +365,17 @@ struct LumenNativePlayer: View {
             )
             .frame(width: containerWidth, height: containerHeight)
 
-            // Layer 3a: Mini-player interactive Play/Pause & Close buttons strictly above gesture layer
+            // Layer 3a: Mini-player interactive Play/Pause & Close buttons
             if isMini {
                 miniControls(width: miniWidth, height: miniHeight)
             }
 
-            // Layer 3b: Expanded / Fullscreen HUD (Safe Area + >20pt edge insets on all controls)
+            // Layer 3b: Expanded / Fullscreen HUD
             if isExpandedLike {
-                playerHUD(
-                    width: containerWidth,
-                    height: containerHeight,
-                    isFullscreen: isFullscreen
-                )
+                playerHUD(width: containerWidth, height: containerHeight, isFullscreen: isFullscreen)
             }
 
-            // Layer 4: Non-blocking loading / buffering indicator
+            // Layer 4: Non-blocking loading / buffering spinner
             if isExpandedLike && (manager.isLoading || manager.isBuffering) {
                 ZStack {
                     if manager.isLoading { Color.black.opacity(0.65) }
@@ -312,10 +390,7 @@ struct LumenNativePlayer: View {
         .frame(width: containerWidth, height: containerHeight)
         .background(isExpandedLike ? Color.black : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: interactiveCornerRadius, style: .continuous))
-        .offset(
-            x: isExpandedLike ? dragX : 0,
-            y: isExpandedLike ? dragY : miniDragY
-        )
+        .offset(x: isExpandedLike ? dragX : 0, y: isExpandedLike ? dragY : miniDragY)
         .scaleEffect(interactiveScale)
         .opacity(isMini ? max(0.18, 1.0 - (max(0, miniDragY) / 110.0)) : 1.0)
         .padding(.bottom, isMini ? dockTotalBottomOffset : 0)
@@ -332,7 +407,7 @@ struct LumenNativePlayer: View {
         }
     }
 
-    // MARK: - Gesture Handling (ProMotion Interactive Springs)
+    // MARK: - Gesture Handling (120Hz Interactive Springs)
 
     private func handlePanChanged(
         translation: CGPoint,
@@ -384,8 +459,7 @@ struct LumenNativePlayer: View {
             let exitDown = (dy > 62 || vy > 460) && abs(dy) > abs(dx) * 0.65
             let exitEdge = isEdge && (dx > 54 || vx > 420)
             withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                dragY = 0
-                dragX = 0
+                dragY = 0; dragX = 0
             }
             if exitDown || exitEdge {
                 haptic()
@@ -397,8 +471,7 @@ struct LumenNativePlayer: View {
             let edgeBack = isEdge && (dx > 52 || vx > 420)
 
             withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                dragY = 0
-                dragX = 0
+                dragY = 0; dragX = 0
             }
             if swipeDownMini {
                 haptic()
@@ -420,25 +493,18 @@ struct LumenNativePlayer: View {
                 }
             } else if (dy < -30 || vy < -340) && abs(dy) > abs(dx) {
                 haptic()
-                withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.86)) {
-                    miniDragY = 0
-                }
+                withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.86)) { miniDragY = 0 }
                 model.expandCurrentVideoDetail()
             } else {
-                withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.85)) {
-                    miniDragY = 0
-                }
+                withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.85)) { miniDragY = 0 }
             }
         }
     }
 
-    // MARK: - Expanded & Fullscreen HUD (Strictly > 20pt from System Edges & Control Center)
+    // MARK: - Expanded & Fullscreen HUD (Strictly > 20pt from All System Edges & Control Center)
 
     @ViewBuilder
     private func playerHUD(width: CGFloat, height: CGFloat, isFullscreen: Bool) -> some View {
-        // Horizontal inset is ALWAYS >= 22pt in portrait (and >= 44pt / Dynamic Island safe in landscape)
-        // Top inset is >= 12pt inside portrait container (which already starts below safeAreaInsets.top >= 54pt -> >= 66pt from physical top!)
-        // and >= 26pt in fullscreen landscape (strictly > 20pt from top edge so Control Center NEVER steals taps!)
         let sideSafe = max(safeInsets.leading, safeInsets.trailing)
         let horizontalPad: CGFloat = isFullscreen ? max(sideSafe, 44) : 22
         let topPad: CGFloat = isFullscreen ? max(safeInsets.top, 26) : 12
@@ -466,15 +532,10 @@ struct LumenNativePlayer: View {
                 .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
-                    // Top Controls Bar (strictly inside safe zone, >20pt from every system edge)
                     HStack(spacing: 10) {
                         Button {
                             haptic()
-                            if isFullscreen {
-                                manager.exitFullscreen()
-                            } else {
-                                model.minimizeToBrowse()
-                            }
+                            if isFullscreen { manager.exitFullscreen() } else { model.minimizeToBrowse() }
                         } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 13.5, weight: .bold))
@@ -532,7 +593,6 @@ struct LumenNativePlayer: View {
                             .background(.ultraThinMaterial, in: Circle())
                             .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
 
-                        // Native Quality Selector Menu (>20pt from right & top edges; never intercepted by Control Center)
                         Menu {
                             Section("Calidad de vídeo") {
                                 ForEach(manager.availableQualities) { quality in
@@ -583,7 +643,6 @@ struct LumenNativePlayer: View {
 
                     Spacer(minLength: 0)
 
-                    // Center Transport Row (-10s, Play/Pause, +10s)
                     HStack(spacing: isFullscreen ? 46 : (isCompactWidth ? 26 : 36)) {
                         Button {
                             haptic()
@@ -627,51 +686,20 @@ struct LumenNativePlayer: View {
 
                     Spacer(minLength: 0)
 
-                    // Bottom Scrubber & Fullscreen Toggle
-                    HStack(spacing: 10) {
-                        Text(formatTime(isScrubbing ? scrubValue : manager.currentTime))
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.94))
-                            .frame(minWidth: 38, alignment: .leading)
-
-                        Slider(
-                            value: Binding(
-                                get: { isScrubbing ? scrubValue : manager.currentTime },
-                                set: { newVal in scrubValue = newVal }
-                            ),
-                            in: 0...max(manager.duration, 1),
-                            onEditingChanged: { editing in
-                                isScrubbing = editing
-                                if editing {
-                                    controlsHideWork?.cancel()
-                                    scrubValue = manager.currentTime
-                                } else {
-                                    manager.seek(to: scrubValue)
-                                    scheduleAutoHide()
-                                }
-                            }
-                        )
-                        .tint(coralStart)
-
-                        Text(formatTime(manager.duration))
-                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.76))
-                            .frame(minWidth: 38, alignment: .trailing)
-
-                        Button {
+                    LumenScrubberRow(
+                        clock: manager.clock,
+                        isScrubbing: $isScrubbing,
+                        isFullscreen: isFullscreen,
+                        coralStart: coralStart,
+                        onSeek: { manager.seek(to: $0) },
+                        onToggleFullscreen: {
                             haptic()
                             manager.toggleFullscreen()
                             showControlsTemporarily()
-                        } label: {
-                            Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 13.5, weight: .bold))
-                                .foregroundColor(.white)
-                                .frame(width: 34, height: 34)
-                                .background(.ultraThinMaterial, in: Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-                        }
-                        .accessibilityLabel(isFullscreen ? "Salir de pantalla completa" : "Pantalla completa")
-                    }
+                        },
+                        onEditingStarted: { controlsHideWork?.cancel() },
+                        onEditingEnded: { scheduleAutoHide() }
+                    )
                     .padding(.horizontal, horizontalPad)
                     .padding(.bottom, bottomPad)
                 }
@@ -687,10 +715,6 @@ struct LumenNativePlayer: View {
 
     @ViewBuilder
     private func miniBackground(width: CGFloat, height: CGFloat) -> some View {
-        let progress: CGFloat = manager.duration > 0
-            ? CGFloat(min(1, max(0, manager.currentTime / manager.duration)))
-            : 0
-
         ZStack(alignment: .bottomLeading) {
             HStack(spacing: 10) {
                 Color.clear.frame(width: 70, height: 40)
@@ -717,9 +741,7 @@ struct LumenNativePlayer: View {
             .padding(.horizontal, 10)
             .frame(width: width, height: height)
 
-            Rectangle()
-                .fill(LinearGradient(colors: [coralStart, coralEnd], startPoint: .leading, endPoint: .trailing))
-                .frame(width: max(0, width * progress), height: 2.5)
+            LumenMiniProgressBar(clock: manager.clock, width: width, coralStart: coralStart, coralEnd: coralEnd)
         }
         .frame(width: width, height: height)
         .background(
@@ -782,18 +804,14 @@ struct LumenNativePlayer: View {
         controlsHideWork?.cancel()
         guard manager.isPlaying && !isScrubbing else { return }
         let work = DispatchWorkItem {
-            withAnimation(.easeOut(duration: 0.24)) {
-                controlsVisible = false
-            }
+            withAnimation(.easeOut(duration: 0.24)) { controlsVisible = false }
         }
         controlsHideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.2, execute: work)
     }
 
     private func showControlsTemporarily() {
-        withAnimation(.easeOut(duration: 0.18)) {
-            controlsVisible = true
-        }
+        withAnimation(.easeOut(duration: 0.18)) { controlsVisible = true }
         scheduleAutoHide()
     }
 
@@ -807,23 +825,11 @@ struct LumenNativePlayer: View {
     }
 
     private func showSeekRipple(_ text: String) {
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) {
-            seekRippleText = text
-        }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) { seekRippleText = text }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
             withAnimation(.easeOut(duration: 0.20)) {
                 if seekRippleText == text { seekRippleText = nil }
             }
         }
-    }
-
-    private func formatTime(_ seconds: Double) -> String {
-        guard seconds.isFinite && seconds >= 0 else { return "0:00" }
-        let total = Int(seconds.rounded(.down))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%d:%02d", m, s)
     }
 }
