@@ -191,7 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v1.3-ios --yes || true
-          gh release create v1.3-ios Lumen.ipa \
-            --title "Lumen iOS v1.3" \
-            --notes "Motor nativo Apple AVPlayer con PiP 100% automático al salir de la app, mini-reproductor flotante al ir atrás sin pausar el vídeo, audio ininterrumpido en 2º plano y cero anuncios."
+          gh release delete v1.4-ios --yes || true
+          gh release create v1.4-ios Lumen.ipa \
+            --title "Lumen iOS v1.4" \
+            --notes "El vídeo nunca se pausa al salir de pantalla completa ni al volver atrás/PiP; gesto deslizar hacia abajo para minimizar y botón flotante Atrás intuitivo."
