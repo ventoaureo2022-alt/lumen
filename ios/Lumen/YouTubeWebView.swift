@@ -77,10 +77,14 @@ final class LumenWebModel: ObservableObject {
     }
 
     func handleEnterShorts() {
-        // Pause watch video when opening vertical Shorts so audio doesn't overlap
-        if nativePlayer.isVisible {
+        // If user was watching a full video and swiped back accidentally onto /shorts, redirect cleanly to Home & KEEP playing!
+        if nativePlayer.isVisible && !nativePlayer.isMinimized {
+            minimizeToHome()
+            return
+        }
+        // Only pause watch video when user intentionally tapped Shorts tab while already minimized
+        if nativePlayer.isVisible && nativePlayer.isMinimized {
             nativePlayer.pause()
-            nativePlayer.minimizeForBrowsing()
         }
     }
 
