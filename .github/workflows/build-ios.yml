@@ -282,6 +282,27 @@ jobs:
                       if !r.ok { allPassed = false }
                       else { currentSec = max(1.2, r.time) }
                   }
+                  // Also explicitly test Path 2 (AdaptiveHLSSynthesizer fMP4 sidx -> HLS v7) when adaptive streams exist!
+                  if !resolved.adaptiveVideos.isEmpty && resolved.adaptiveAudio != nil {
+                      var adaptSec: Double = 0
+                      for q in [VideoQuality.p720, .p1080, .p480, .p360, .p720] {
+                          guard let av = resolved.bestAdaptiveVideo(for: q), let aa = resolved.adaptiveAudio,
+                                let url = await AdaptiveHLSSynthesizer.synthesizeLoopbackMasterURL(
+                                    videoId: resolved.videoId, video: av, audio: aa,
+                                    userAgent: resolved.userAgent, session: YouTubeNativeExtractor.session
+                                ) else {
+                              print("YT_ADAPTIVE_FAIL_\(vid)_\(q.shortBadge): failed to synthesize fMP4 HLS")
+                              allPassed = false
+                              continue
+                          }
+                          let fAsset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+                          let seekTarget: Double? = adaptSec > 0.5 ? adaptSec : nil
+                          let r = await playAndVerify(label: "ADAPT_\(vid)_\(q.shortBadge)", asset: fAsset, targetSeek: seekTarget)
+                          print("YT_ADAPTIVE_SWITCH_\(vid)_\(q.shortBadge): ok=\(r.ok) ms=\(r.ms) time=\(String(format: "%.2f", r.time))s decoded=\(Int(r.size.width))x\(Int(r.size.height)) err='\(r.err)'")
+                          if !r.ok { allPassed = false }
+                          else { adaptSec = max(1.2, r.time) }
+                      }
+                  }
               }
               print("YT_TESTED_VIDEOS=\(testedYouTubeCount)")
               await MainActor.run { done = true }
