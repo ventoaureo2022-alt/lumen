@@ -265,8 +265,9 @@ final class LumenWebModel: ObservableObject {
                       let arr = try JSONSerialization.jsonObject(with: data) as? [Any],
                       arr.count >= 2,
                       let items = arr[1] as? [String] else { return }
-                await MainActor.run {
-                    self?.searchSuggestions = Array(items.prefix(6))
+                let topItems = Array(items.prefix(6))
+                await MainActor.run { [weak self] in
+                    self?.searchSuggestions = topItems
                 }
             } catch {}
         }

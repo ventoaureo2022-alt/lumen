@@ -34,7 +34,7 @@ final class LumenAppDelegate: NSObject, UIApplicationDelegate {
 
 // MARK: - Restore Native iOS Left-Edge Swipe Back on All Navigation Stacks (Even with Hidden NavBar)
 
-extension UINavigationController: UIGestureRecognizerDelegate {
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
     open override func viewDidLoad() {
         super.viewDidLoad()
         interactivePopGestureRecognizer?.isEnabled = true

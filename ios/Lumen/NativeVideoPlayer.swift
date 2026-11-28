@@ -1185,18 +1185,28 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
 
     private func syncRealResolutionBadge(from item: AVPlayerItem?) {
         guard let item = item else { return }
-        var size = item.presentationSize
-        if size.height <= 60 {
-            if let trackSize = item.tracks.compactMap({ $0.assetTrack }).first(where: { $0.mediaType == .video })?.naturalSize,
-               trackSize.height > 60 {
-                size = trackSize
+        let size = item.presentationSize
+        if size.height > 60 {
+            if actualVideoSize != size { actualVideoSize = size }
+            let realBadge = VideoQuality.badge(forDecodedHeight: Int(size.height.rounded()))
+            if activeQualityBadge != realBadge {
+                activeQualityBadge = realBadge
             }
+            return
         }
-        guard size.height > 60 else { return }
-        if actualVideoSize != size { actualVideoSize = size }
-        let realBadge = VideoQuality.badge(forDecodedHeight: Int(size.height.rounded()))
-        if activeQualityBadge != realBadge {
-            activeQualityBadge = realBadge
+        if let videoTrack = item.tracks.compactMap({ $0.assetTrack }).first(where: { $0.mediaType == .video }) {
+            Task { [weak self] in
+                if let trackSize = try? await videoTrack.load(.naturalSize), trackSize.height > 60 {
+                    await MainActor.run { [weak self] in
+                        guard let self = self else { return }
+                        if self.actualVideoSize != trackSize { self.actualVideoSize = trackSize }
+                        let realBadge = VideoQuality.badge(forDecodedHeight: Int(trackSize.height.rounded()))
+                        if self.activeQualityBadge != realBadge {
+                            self.activeQualityBadge = realBadge
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1266,7 +1276,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                 let (data, _) = try await URLSession.shared.data(from: url)
                 guard !Task.isCancelled, let img = UIImage(data: data) else { return }
                 let artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
-                await MainActor.run {
+                await MainActor.run { [weak self] in
                     self?.currentArtwork = artwork
                     self?.updateNowPlayingPlaybackState()
                 }
@@ -1433,6 +1443,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
             }
 
             guard !Task.isCancelled, let finalAsset = asset else { return }
+            let finalBadge = resolvedBadge
 
             await MainActor.run {
                 self.isLoading = false
@@ -1440,12 +1451,12 @@ final class NativePlayerController: NSObject, ObservableObject, AVPictureInPictu
                     finalAsset,
                     resolved: resolved,
                     quality: quality,
-                    resolvedBadge: resolvedBadge,
+                    resolvedBadge: finalBadge,
                     seekTo: seekTo,
                     shouldPlay: shouldPlay
                 )
                 if showQualityToast {
-                    self.onToast?("Calidad: \(resolvedBadge)")
+                    self.onToast?("Calidad: \(finalBadge)")
                 }
             }
         }
