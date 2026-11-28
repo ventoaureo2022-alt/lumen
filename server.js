@@ -99,6 +99,23 @@ function deleteDiskSession(sessionId) {
 }
 
 async function fetchAccountProfile(yt) {
+  // 1. Try TV account_menu (matches TV OAuth2 token!)
+  try {
+    const r = await yt.actions.execute('/account/account_menu', { client: 'TV', parse: false });
+    const raw = JSON.stringify(r.data || {});
+    const nameMatch = raw.match(/"accountName":\{"(?:simpleText|runs":\[\{"text"):"([^"]+)"/);
+    const handleMatch = raw.match(/"channelHandle":\{"(?:simpleText|runs":\[\{"text"):"([^"]+)"/);
+    const avatarMatch = raw.match(/"accountPhoto":\{"thumbnails":\[\{"url":"([^"]+)"/);
+    if (nameMatch?.[1]) {
+      return {
+        name: nameMatch[1],
+        handle: handleMatch?.[1] || '',
+        avatar: avatarMatch?.[1] || ''
+      };
+    }
+  } catch { /* fallback below */ }
+
+  // 2. Fallback to standard account.getInfo()
   try {
     const info = await yt.account.getInfo();
     const contents = info?.contents?.contents || [];
@@ -674,7 +691,7 @@ app.post('/api/auth/start', async (req, res) => {
     }
 
     const pendingPromise = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Tiempo de espera agotado al solicitar código a Google')), 10000);
+      const timer = setTimeout(() => reject(new Error('Tiempo de espera agotado al solicitar código a Google')), 25000);
 
       yt.session.on('auth-pending', (data) => {
         clearTimeout(timer);
@@ -794,6 +811,239 @@ const CATEGORY_QUERIES = {
   live: 'en directo noticias musica lofi'
 };
 
+// ============================================================================
+// Universal Raw InnerTube Extractor (Supports TV OAuth lockupViewModel/tileRenderer
+// AND Web/Android renderers — while explicitly stripping ALL ad slots!)
+// ============================================================================
+function rawText(node) {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (typeof node.content === 'string') return node.content;
+  if (typeof node.simpleText === 'string') return node.simpleText;
+  if (Array.isArray(node.runs)) return node.runs.map((r) => r.text || '').join('');
+  return '';
+}
+
+function extractItemsFromRaw(root) {
+  const videos = [];
+  const shorts = [];
+  const playlists = [];
+  const seenVideoIds = new Set();
+  const seenPlaylistIds = new Set();
+
+  function addVideo(v) {
+    if (!v || !v.id || !/^[a-zA-Z0-9_-]{11}$/.test(v.id) || !v.title) return;
+    if (seenVideoIds.has(v.id)) return;
+    seenVideoIds.add(v.id);
+    if (v.isShort) shorts.push(v);
+    else videos.push(v);
+  }
+
+  function walk(node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const el of node) walk(el);
+      return;
+    }
+
+    // Explicitly skip ALL YouTube ad slots / promoted items!
+    if (
+      node.adSlotRenderer ||
+      node.inFeedAdLayoutRenderer ||
+      node.promotedSparklesWebRenderer ||
+      node.promotedVideoRenderer ||
+      node.adBadgeViewModel
+    ) {
+      return;
+    }
+
+    // 1. Modern YouTube TV & Web `lockupViewModel` (videos, Shorts, playlists)
+    if (node.lockupViewModel) {
+      const l = node.lockupViewModel;
+      const cType = String(l.contentType || '');
+      const title = rawText(l.metadata?.lockupMetadataViewModel?.title);
+      const rows = l.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows || [];
+      const rowTexts = rows.map((r) => (r.metadataParts || []).map((p) => rawText(p.text)).filter(Boolean));
+      const author = rowTexts[0]?.[0] || '';
+      const views = rowTexts[1]?.[0] || '';
+      const published = rowTexts[1]?.[1] || '';
+
+      const imgSources = l.contentImage?.thumbnailViewModel?.image?.sources ||
+        l.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel?.image?.sources || [];
+      const thumb = imgSources.length ? imgSources[imgSources.length - 1].url : '';
+      const avatar = l.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources?.[0]?.url || '';
+      const channelId = l.metadata?.lockupMetadataViewModel?.image?.decoratedAvatarViewModel?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId || '';
+
+      const overlays = l.contentImage?.thumbnailViewModel?.overlays || [];
+      let duration = '';
+      let isShortBadge = false;
+      for (const ov of overlays) {
+        const badges = ov.thumbnailBottomOverlayViewModel?.badges || ov.thumbnailOverlayBadgeViewModel?.thumbnailBadges || [];
+        for (const b of badges) {
+          const vm = b.thumbnailBadgeViewModel || b;
+          const label = vm.text || vm.rendererContext?.accessibilityContext?.label || '';
+          const iconName = vm.icon?.sources?.[0]?.clientResource?.imageName || '';
+          if (/SHORTS/i.test(label) || /SHORTS/i.test(iconName)) isShortBadge = true;
+          else if (label && (/\d+:\d+/.test(label) || /LIVE|DIRECTO/i.test(label))) duration = label;
+        }
+      }
+
+      const cmd = l.rendererContext?.commandContext?.onTap?.innertubeCommand || {};
+      const watchId = cmd.watchEndpoint?.videoId || cmd.reelWatchEndpoint?.videoId || l.contentId;
+
+      if (cType.includes('PLAYLIST') || cType.includes('ALBUM') || cType.includes('MIX')) {
+        const pid = l.contentId || cmd.watchEndpoint?.playlistId || cmd.browseEndpoint?.browseId?.replace(/^VL/, '');
+        if (pid && title && !seenPlaylistIds.has(pid)) {
+          seenPlaylistIds.add(pid);
+          playlists.push({ id: pid, name: title, count: views || '', thumbnail: thumb });
+        }
+        return;
+      }
+
+      if (watchId && /^[a-zA-Z0-9_-]{11}$/.test(watchId)) {
+        const isShort = isShortBadge || Boolean(cmd.reelWatchEndpoint) || cType.includes('SHORT');
+        const durSec = parseDurationToSeconds(duration);
+        addVideo({
+          id: watchId,
+          title,
+          author,
+          channelId,
+          avatar,
+          duration: isShort ? 'SHORT' : duration,
+          durationSeconds: durSec,
+          isShort,
+          isLive: /LIVE|DIRECTO/i.test(duration),
+          views,
+          published,
+          thumbnail: thumb || `https://i.ytimg.com/vi/${watchId}/hqdefault.jpg`
+        });
+        return;
+      }
+    }
+
+    // 2. Classic YouTube TV `tileRenderer`
+    if (node.tileRenderer) {
+      const t = node.tileRenderer;
+      const cmd = t.onSelectCommand || {};
+      const watchId = cmd.watchEndpoint?.videoId || cmd.reelWatchEndpoint?.videoId || t.contentId;
+      const title = rawText(t.metadata?.tileMetadataRenderer?.title);
+      const lines = (t.metadata?.tileMetadataRenderer?.lines || [])
+        .map((ln) => (ln.lineRenderer?.items || []).map((i) => rawText(i.lineItemRenderer?.text)).filter(Boolean));
+      const author = lines[0]?.[0] || '';
+      const views = lines[1]?.[0] || lines[0]?.[1] || '';
+      const published = lines[1]?.[1] || '';
+      const thumbs = t.header?.tileHeaderRenderer?.thumbnail?.thumbnails || [];
+      const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : '';
+      let duration = '';
+      for (const ov of t.header?.tileHeaderRenderer?.thumbnailOverlays || []) {
+        const txt = rawText(ov.thumbnailOverlayTimeStatusRenderer?.text);
+        if (txt) duration = txt;
+      }
+      const isShort = Boolean(cmd.reelWatchEndpoint) || String(t.contentType || '').includes('SHORT');
+
+      if (String(t.contentType || '').includes('PLAYLIST')) {
+        const pid = t.contentId || cmd.browseEndpoint?.browseId?.replace(/^VL/, '');
+        if (pid && title && !seenPlaylistIds.has(pid)) {
+          seenPlaylistIds.add(pid);
+          playlists.push({ id: pid, name: title, count: views, thumbnail: thumb });
+        }
+        return;
+      }
+
+      if (watchId && /^[a-zA-Z0-9_-]{11}$/.test(watchId)) {
+        addVideo({
+          id: watchId,
+          title,
+          author,
+          channelId: '',
+          avatar: '',
+          duration: isShort ? 'SHORT' : duration,
+          durationSeconds: parseDurationToSeconds(duration),
+          isShort,
+          isLive: /LIVE|DIRECTO/i.test(duration),
+          views,
+          published,
+          thumbnail: thumb || `https://i.ytimg.com/vi/${watchId}/hqdefault.jpg`
+        });
+        return;
+      }
+    }
+
+    // 3. `shortsLockupViewModel` / `reelItemRenderer`
+    if (node.shortsLockupViewModel) {
+      const s = node.shortsLockupViewModel;
+      const id = s.onTap?.innertubeCommand?.reelWatchEndpoint?.videoId ||
+        String(s.entityId || '').replace(/^shorts-shelf-item-/, '');
+      const title = rawText(s.overlayMetadata?.primaryText) || s.accessibilityText || 'Short';
+      const views = rawText(s.overlayMetadata?.secondaryText);
+      const thumbs = s.thumbnail?.sources || s.thumbnailViewModel?.image?.sources || [];
+      const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : '';
+      if (id && /^[a-zA-Z0-9_-]{11}$/.test(id)) {
+        addVideo({
+          id, title, author: '', channelId: '', avatar: '',
+          duration: 'SHORT', durationSeconds: 30, isShort: true, isLive: false,
+          views, published: '', thumbnail: thumb || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+        });
+        return;
+      }
+    }
+
+    if (node.reelItemRenderer) {
+      const r = node.reelItemRenderer;
+      const id = r.videoId || r.navigationEndpoint?.reelWatchEndpoint?.videoId;
+      const title = rawText(r.headline) || 'Short';
+      const views = rawText(r.viewCountText);
+      const thumbs = r.thumbnail?.thumbnails || [];
+      const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : '';
+      if (id && /^[a-zA-Z0-9_-]{11}$/.test(id)) {
+        addVideo({
+          id, title, author: '', channelId: '', avatar: '',
+          duration: 'SHORT', durationSeconds: 30, isShort: true, isLive: false,
+          views, published: '', thumbnail: thumb || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+        });
+        return;
+      }
+    }
+
+    // 4. Standard `videoRenderer` / `gridVideoRenderer` / `playlistVideoRenderer` / `compactVideoRenderer`
+    const std = node.videoRenderer || node.gridVideoRenderer || node.playlistVideoRenderer || node.compactVideoRenderer;
+    if (std && std.videoId) {
+      const id = std.videoId;
+      const title = rawText(std.title);
+      const author = rawText(std.ownerText || std.shortBylineText || std.longBylineText);
+      const channelId = std.ownerText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId ||
+        std.shortBylineText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId || '';
+      const duration = rawText(std.lengthText);
+      const views = rawText(std.shortViewCountText || std.viewCountText);
+      const published = rawText(std.publishedTimeText);
+      const thumbs = std.thumbnail?.thumbnails || [];
+      const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : '';
+      const avatar = std.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.[0]?.url || '';
+      const durSec = parseDurationToSeconds(duration);
+      addVideo({
+        id, title, author, channelId, avatar,
+        duration, durationSeconds: durSec,
+        isShort: Boolean(std.navigationEndpoint?.reelWatchEndpoint),
+        isLive: /LIVE|DIRECTO/i.test(duration),
+        views, published, thumbnail: thumb || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
+      });
+      return;
+    }
+
+    for (const v of Object.values(node)) {
+      if (v && typeof v === 'object') walk(v);
+    }
+  }
+
+  walk(root);
+  return { videos, shorts, playlists };
+}
+
+async function browseTV(yt, browseId) {
+  const resp = await yt.actions.execute('/browse', { browseId, client: 'TV', parse: false });
+  return extractItemsFromRaw(resp.data);
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, app: 'Lumen', version: '2.0.0' });
 });
@@ -803,23 +1053,39 @@ app.get('/api/feed', async (req, res) => {
     const category = String(req.query.category || 'forYou');
     const ctx = await getRequestYT(req);
 
-    // Personalized Google Home Feed when signed in!
+    // Personalized Google Home Feed when signed in! (Uses TV client matching the TV OAuth token!)
     if (category === 'forYou' && ctx.signedIn) {
       const ck = `home:${ctx.sessionId}`;
       const cached = cacheGet(ck);
       if (cached) return res.json(cached);
 
+      // 1. Primary: YouTube TV browse (matches TV OAuth2 Bearer token!)
       try {
-        const home = await ctx.yt.getHomeFeed();
-        const rawVideos = home.videos || [];
-        const videos = rawVideos.map(normalizeVideoItem).filter((v) => v && !v.isShort);
-        if (videos.length >= 4) {
-          const payload = { category, personalized: true, videos: videos.slice(0, 30) };
+        const tvData = await browseTV(ctx.yt, 'FEwhat_to_watch');
+        if (tvData.shorts.length > 0) {
+          cacheSet(`user_shorts:${ctx.sessionId}`, tvData.shorts, 10 * 60 * 1000);
+        }
+        if (tvData.videos.length >= 2) {
+          const payload = { category, personalized: true, source: 'tv-oauth', videos: tvData.videos.slice(0, 36) };
           cacheSet(ck, payload, 2 * 60 * 1000);
           return res.json(payload);
         }
       } catch {
-        // fallback below if home feed unavailable
+        // try WEB fallback below
+      }
+
+      // 2. Fallback: WEB getHomeFeed
+      try {
+        const home = await ctx.yt.getHomeFeed();
+        const rawVideos = home.videos || [];
+        const videos = rawVideos.map(normalizeVideoItem).filter((v) => v && !v.isShort);
+        if (videos.length >= 2) {
+          const payload = { category, personalized: true, source: 'web', videos: videos.slice(0, 30) };
+          cacheSet(ck, payload, 2 * 60 * 1000);
+          return res.json(payload);
+        }
+      } catch {
+        // fallback below
       }
     }
 
@@ -841,7 +1107,7 @@ app.get('/api/feed', async (req, res) => {
   }
 });
 
-// Dedicated YouTube Shorts Feed (with automatic prefetch of first 3 Shorts!)
+// Dedicated YouTube Shorts Feed (personalized from Google Home/Subscriptions when signed in!)
 const SHORTS_QUERIES = [
   '#shorts humor españa',
   '#shorts tecnologia curiosidades',
@@ -860,14 +1126,46 @@ app.get('/api/shorts', async (req, res) => {
     const cached = cacheGet(ck);
     if (cached) return res.json(cached);
 
-    const query = topic ? `${topic} #shorts` : SHORTS_QUERIES[page % SHORTS_QUERIES.length];
-    const search = await ctx.yt.search(query, { type: 'video', duration: 'short' });
+    let shorts = [];
 
-    const shorts = (search.videos || [])
-      .map(normalizeVideoItem)
-      .filter((v) => v && (!v.durationSeconds || v.durationSeconds <= 75) && !v.isLive)
-      .slice(0, 15)
-      .map((v) => ({ ...v, isShort: true }));
+    // When signed in and browsing "Para ti" (page 0), pull user's real personalized Shorts from TV Home & Subscriptions!
+    if (ctx.signedIn && !topic && page === 0) {
+      const cachedHomeShorts = cacheGet(`user_shorts:${ctx.sessionId}`) || [];
+      if (cachedHomeShorts.length >= 4) {
+        shorts = cachedHomeShorts;
+      } else {
+        const [homeTv, subsTv] = await Promise.allSettled([
+          browseTV(ctx.yt, 'FEwhat_to_watch'),
+          browseTV(ctx.yt, 'FEsubscriptions')
+        ]);
+        const merged = [];
+        if (homeTv.status === 'fulfilled') merged.push(...homeTv.value.shorts);
+        if (subsTv.status === 'fulfilled') merged.push(...subsTv.value.shorts);
+        const seen = new Set();
+        shorts = merged.filter((s) => {
+          if (seen.has(s.id)) return false;
+          seen.add(s.id);
+          return true;
+        });
+      }
+    }
+
+    if (shorts.length < 6) {
+      const query = topic ? `${topic} #shorts` : SHORTS_QUERIES[page % SHORTS_QUERIES.length];
+      const search = await ctx.yt.search(query, { type: 'video', duration: 'short' });
+      const extra = (search.videos || [])
+        .map(normalizeVideoItem)
+        .filter((v) => v && (!v.durationSeconds || v.durationSeconds <= 75) && !v.isLive)
+        .slice(0, 15)
+        .map((v) => ({ ...v, isShort: true }));
+      const seen = new Set(shorts.map((s) => s.id));
+      for (const e of extra) {
+        if (!seen.has(e.id)) {
+          seen.add(e.id);
+          shorts.push(e);
+        }
+      }
+    }
 
     // Warm streams for the first 2 Shorts in background so playback is instant!
     const sk = ctx.signedIn ? ctx.sessionId : 'anon';
@@ -875,7 +1173,7 @@ app.get('/api/shorts', async (req, res) => {
       getVideoStreams(s.id, ctx.signedIn ? ctx.yt : null, sk).catch(() => {});
     }
 
-    const payload = { shorts, nextPage: page + 1 };
+    const payload = { shorts: shorts.slice(0, 20), nextPage: page + 1 };
     cacheSet(ck, payload, 5 * 60 * 1000);
     res.json(payload);
   } catch (err) {
@@ -893,9 +1191,21 @@ app.get('/api/subscriptions', async (req, res) => {
     const cached = cacheGet(ck);
     if (cached) return res.json(cached);
 
+    // 1. Primary: YouTube TV Subscriptions Feed (matches TV OAuth2 token!)
+    try {
+      const tvSubs = await browseTV(ctx.yt, 'FEsubscriptions');
+      const combined = [...tvSubs.videos, ...tvSubs.shorts];
+      if (combined.length > 0) {
+        const payload = { signedIn: true, source: 'tv-oauth', videos: combined.slice(0, 36) };
+        cacheSet(ck, payload, 2 * 60 * 1000);
+        return res.json(payload);
+      }
+    } catch { /* fallback to WEB below */ }
+
+    // 2. Fallback: WEB Subscriptions Feed
     const feed = await ctx.yt.getSubscriptionsFeed();
     const videos = (feed.videos || []).map(normalizeVideoItem).filter(Boolean).slice(0, 30);
-    const payload = { signedIn: true, videos };
+    const payload = { signedIn: true, source: 'web', videos };
     cacheSet(ck, payload, 2 * 60 * 1000);
     res.json(payload);
   } catch (err) {
@@ -947,30 +1257,39 @@ app.get('/api/account/library', async (req, res) => {
     const ctx = await getRequestYT(req);
     if (!ctx.signedIn) return res.json({ signedIn: false });
 
-    const [histRes, wlRes, llRes, plRes] = await Promise.allSettled([
-      ctx.yt.getHistory(),
-      ctx.yt.getPlaylist('WL'),
-      ctx.yt.getPlaylist('LL'),
-      ctx.yt.getPlaylists()
+    // Primary: YouTube TV endpoints (matching TV OAuth2 token!)
+    const [histTv, wlTv, llTv, libTv] = await Promise.allSettled([
+      browseTV(ctx.yt, 'FEhistory'),
+      browseTV(ctx.yt, 'VLWL'),
+      browseTV(ctx.yt, 'VLLL'),
+      browseTV(ctx.yt, 'FElibrary')
     ]);
 
-    const history = histRes.status === 'fulfilled'
-      ? (histRes.value.videos || []).map(normalizeVideoItem).filter(Boolean).slice(0, 30)
-      : [];
-    const watchLater = wlRes.status === 'fulfilled'
-      ? (wlRes.value.videos || []).map(normalizeVideoItem).filter(Boolean).slice(0, 30)
-      : [];
-    const liked = llRes.status === 'fulfilled'
-      ? (llRes.value.videos || []).map(normalizeVideoItem).filter(Boolean).slice(0, 30)
-      : [];
-    const playlists = plRes.status === 'fulfilled'
-      ? (plRes.value.playlists || []).map((p) => ({
+    let history = histTv.status === 'fulfilled' ? [...histTv.value.videos, ...histTv.value.shorts].slice(0, 30) : [];
+    let watchLater = wlTv.status === 'fulfilled' ? [...wlTv.value.videos, ...wlTv.value.shorts].slice(0, 30) : [];
+    let liked = llTv.status === 'fulfilled' ? [...llTv.value.videos, ...llTv.value.shorts].slice(0, 30) : [];
+    let playlists = libTv.status === 'fulfilled' ? libTv.value.playlists : [];
+
+    // Fallback to WEB if TV returned empty for any bucket
+    if (!history.length && !watchLater.length && !liked.length) {
+      const [histRes, wlRes, llRes, plRes] = await Promise.allSettled([
+        ctx.yt.getHistory(),
+        ctx.yt.getPlaylist('WL'),
+        ctx.yt.getPlaylist('LL'),
+        ctx.yt.getPlaylists()
+      ]);
+      if (histRes.status === 'fulfilled') history = (histRes.value.videos || []).map(normalizeVideoItem).filter(Boolean).slice(0, 30);
+      if (wlRes.status === 'fulfilled') watchLater = (wlRes.value.videos || []).map(normalizeVideoItem).filter(Boolean).slice(0, 30);
+      if (llRes.status === 'fulfilled') liked = (llRes.value.videos || []).map(normalizeVideoItem).filter(Boolean).slice(0, 30);
+      if (plRes.status === 'fulfilled') {
+        playlists = (plRes.value.playlists || []).map((p) => ({
           id: p.id || p.content_id,
           name: textOf(p.title || p.metadata?.title),
           count: textOf(p.video_count),
           thumbnail: pickThumb(p.thumbnails || p.content_image?.primary_thumbnail?.image)
-        })).filter((p) => p.id && p.name)
-      : [];
+        })).filter((p) => p.id && p.name);
+      }
+    }
 
     res.json({ signedIn: true, history, watchLater, liked, playlists });
   } catch (err) {
