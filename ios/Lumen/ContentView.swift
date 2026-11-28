@@ -34,6 +34,15 @@ struct ContentView: View {
                             .aspectRatio(16.0 / 9.0, contentMode: .fit)
                         }
                     }
+                    // Intuitive YouTube-style swipe-down gesture on the video to minimize without pausing!
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 36)
+                            .onEnded { value in
+                                if value.translation.height > 65 && abs(value.translation.height) > abs(value.translation.width) {
+                                    model.minimizeToHome()
+                                }
+                            }
+                    )
                     .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
@@ -54,11 +63,28 @@ struct ContentView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            // Subtle Liquid Glass Settings Button (top-right corner or above pivot bar)
+            // Subtle Liquid Glass Floating Back (when applicable) + Settings Pill
             VStack {
                 Spacer()
                 HStack {
+                    if model.canGoBack || (model.nativePlayer.isVisible && !model.nativePlayer.isMinimized) {
+                        Button {
+                            model.goBack()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 40)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                                .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
+                        }
+                        .padding(.leading, 14)
+                        .accessibilityLabel("Atrás")
+                    }
+
                     Spacer()
+
                     Button {
                         showSettings = true
                     } label: {
@@ -79,8 +105,8 @@ struct ContentView: View {
                         .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
                     }
                     .padding(.trailing, 14)
-                    .padding(.bottom, model.nativePlayer.isMinimized ? 132 : 70)
                 }
+                .padding(.bottom, model.nativePlayer.isMinimized ? 132 : 70)
             }
 
             // Floating Toast
@@ -108,60 +134,58 @@ struct ContentView: View {
     }
 
     private var miniPlayerBar: some View {
-        HStack(spacing: 10) {
-            // Live compact native AVPlayer preview (stays live & auto-PiP ready!)
+        HStack(spacing: 8) {
+            // Ultra-compact live native AVPlayer preview (stays live & auto-PiP ready!)
             NativeAVPlayerView(controller: model.nativePlayer, autoPiP: model.autoPiPEnabled, showControls: false)
-                .frame(width: 92, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(width: 72, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .onTapGesture {
-                    if let vid = model.nativePlayer.currentVideoId {
-                        model.handleWatchVideo(vid)
-                    }
+                    model.nativePlayer.expandFromMini()
                 }
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(model.nativePlayer.currentTitle.isEmpty ? "Reproduciendo..." : model.nativePlayer.currentTitle)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
                 Text(model.nativePlayer.currentAuthor)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 10.5))
                     .foregroundColor(.white.opacity(0.68))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
-                if let vid = model.nativePlayer.currentVideoId {
-                    model.handleWatchVideo(vid)
-                }
+                model.nativePlayer.expandFromMini()
             }
 
             Button {
                 model.nativePlayer.togglePlayPause()
             } label: {
                 Image(systemName: model.nativePlayer.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 30, height: 30)
             }
 
             Button {
                 model.nativePlayer.close()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 12.5, weight: .bold))
                     .foregroundColor(.white.opacity(0.75))
-                    .frame(width: 32, height: 32)
+                    .frame(width: 28, height: 28)
             }
         }
-        .padding(7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .frame(maxWidth: 320)
+        .background(.ultraThinMaterial, in: Capsule())
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+            Capsule()
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+        .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
     }
 }
 

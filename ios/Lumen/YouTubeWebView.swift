@@ -4,6 +4,7 @@ import UIKit
 import WebKit
 
 final class LumenWebModel: ObservableObject {
+    @Published var canGoBack = false
     @Published var toastMessage: String?
     @Published var sleepRemainingSeconds: Int = 0
 
@@ -100,6 +101,35 @@ final class LumenWebModel: ObservableObject {
 
     func reload() {
         webView?.reload()
+    }
+
+    func goHomeInstant() {
+        let js = """
+        (function() {
+          var homeBtn = document.querySelector('ytm-pivot-bar-item-renderer a[href="/"], ytm-pivot-bar-item-renderer .pivot-w2w, a#home-icon, ytm-home-logo a');
+          if (homeBtn) { homeBtn.click(); return; }
+          if (location.pathname !== '/') { location.href = 'https://m.youtube.com/'; }
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func minimizeToHome() {
+        nativePlayer.minimizeForBrowsing()
+        goHomeInstant()
+    }
+
+    func goBack() {
+        // When watching a video, going back minimizes it into the live mini-player and jumps straight to Home!
+        if nativePlayer.isVisible && !nativePlayer.isMinimized {
+            minimizeToHome()
+            return
+        }
+        if webView?.canGoBack == true {
+            webView?.goBack()
+        } else {
+            goHomeInstant()
+        }
     }
 
     func setSleepTimer(minutes: Int) {
@@ -252,10 +282,17 @@ struct YouTubeWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             DispatchQueue.main.async {
+                self.model.canGoBack = webView.canGoBack
                 self.model.syncConfig()
                 if self.model.nativePlayer.isVisible && !self.model.nativePlayer.isMinimized {
                     self.model.setWebNativePlayerFlag(true)
                 }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            DispatchQueue.main.async {
+                self.model.canGoBack = webView.canGoBack
             }
         }
 

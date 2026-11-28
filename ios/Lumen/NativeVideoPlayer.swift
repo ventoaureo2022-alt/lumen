@@ -124,6 +124,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPlayerViewCont
     private var skippedSponsorIDs: Set<String> = []
     private var sponsorBlockEnabled = true
     private var preferredRate: Float = 1.0
+    private var shouldKeepPlaying = false
 
     var onToast: ((String) -> Void)?
     var onWebPlayerVisibilityChange: ((Bool) -> Void)?
@@ -136,7 +137,11 @@ final class NativePlayerController: NSObject, ObservableObject, AVPlayerViewCont
 
         rateObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             DispatchQueue.main.async {
-                self?.isPlaying = (p.timeControlStatus == .playing)
+                let playing = (p.timeControlStatus == .playing)
+                self?.isPlaying = playing
+                if playing {
+                    self?.shouldKeepPlaying = true
+                }
             }
         }
 
@@ -248,6 +253,7 @@ final class NativePlayerController: NSObject, ObservableObject, AVPlayerViewCont
                     self.player.defaultRate = self.preferredRate
                 }
                 self.playerVC?.canStartPictureInPictureAutomaticallyFromInline = autoPiP
+                self.shouldKeepPlaying = true
                 self.player.playImmediately(atRate: self.preferredRate)
             }
         }
@@ -255,16 +261,44 @@ final class NativePlayerController: NSObject, ObservableObject, AVPlayerViewCont
 
     func minimizeForBrowsing() {
         guard isVisible else { return }
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+        let wasPlaying = shouldKeepPlaying || (player.timeControlStatus == .playing) || (player.rate > 0)
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
             isMinimized = true
         }
         onWebPlayerVisibilityChange?(false)
+        if wasPlaying {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self = self, self.shouldKeepPlaying else { return }
+                if self.player.timeControlStatus != .playing {
+                    self.player.playImmediately(atRate: self.preferredRate)
+                }
+            }
+        }
+    }
+
+    func expandFromMini() {
+        guard isVisible else { return }
+        let wasPlaying = shouldKeepPlaying || (player.timeControlStatus == .playing) || (player.rate > 0)
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
+            isMinimized = false
+        }
+        onWebPlayerVisibilityChange?(true)
+        if wasPlaying {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self = self, self.shouldKeepPlaying else { return }
+                if self.player.timeControlStatus != .playing {
+                    self.player.playImmediately(atRate: self.preferredRate)
+                }
+            }
+        }
     }
 
     func togglePlayPause() {
         if player.timeControlStatus == .playing {
+            shouldKeepPlaying = false
             player.pause()
         } else {
+            shouldKeepPlaying = true
             player.playImmediately(atRate: preferredRate)
         }
     }
@@ -274,16 +308,19 @@ final class NativePlayerController: NSObject, ObservableObject, AVPlayerViewCont
         let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         if player.timeControlStatus != .playing {
+            shouldKeepPlaying = true
             player.playImmediately(atRate: preferredRate)
         }
     }
 
     func pause() {
+        shouldKeepPlaying = false
         player.pause()
     }
 
     func close() {
         resolveTask?.cancel()
+        shouldKeepPlaying = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         withAnimation(.easeOut(duration: 0.2)) {
@@ -295,14 +332,45 @@ final class NativePlayerController: NSObject, ObservableObject, AVPlayerViewCont
         onWebPlayerVisibilityChange?(false)
     }
 
+    // CRITICAL FIX: Prevent iOS AVPlayerViewController from pausing when exiting fullscreen!
+    func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator
+    ) {
+        let wasPlaying = shouldKeepPlaying || (player.timeControlStatus == .playing) || (player.rate > 0)
+        coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            guard let self = self, !context.isCancelled else { return }
+            if wasPlaying {
+                self.shouldKeepPlaying = true
+                self.player.playImmediately(atRate: self.preferredRate)
+            }
+        }
+    }
+
     func playerViewController(
         _ playerViewController: AVPlayerViewController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
+        let wasPlaying = shouldKeepPlaying || (player.timeControlStatus == .playing) || (player.rate > 0)
         DispatchQueue.main.async {
             self.isVisible = true
             self.isMinimized = false
             completionHandler(true)
+            if wasPlaying {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    guard let self = self else { return }
+                    self.player.playImmediately(atRate: self.preferredRate)
+                }
+            }
+        }
+    }
+
+    func playerViewControllerDidStopPictureInPicture(_ playerViewController: AVPlayerViewController) {
+        if shouldKeepPlaying && isVisible && player.timeControlStatus != .playing {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                guard let self = self, self.shouldKeepPlaying else { return }
+                self.player.playImmediately(atRate: self.preferredRate)
+            }
         }
     }
 
