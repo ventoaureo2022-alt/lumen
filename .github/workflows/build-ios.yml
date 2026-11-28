@@ -179,7 +179,7 @@ jobs:
 
       - name: Run REAL StreamExtractor.swift + Apple AVPlayer Live Quality Switching Test (macOS AVFoundation)
         run: |
-          cat << 'SWIFT' > /tmp/test_real_yt_avplayer.swift
+          cat << 'SWIFT' > /tmp/main.swift
           import Foundation
           import CoreGraphics
           import AVFoundation
@@ -295,7 +295,7 @@ jobs:
           precondition(allPassed, "REAL_YOUTUBE_QUALITY_SWITCH_FAILED")
           print("REAL_STREAM_EXTRACTOR_AVPLAYER_TEST_PASSED_100_PERCENT")
           SWIFT
-          swiftc -O ios/Lumen/StreamExtractor.swift /tmp/test_real_yt_avplayer.swift -o /tmp/test_real_yt_avplayer -framework AVFoundation -framework Network -framework CoreGraphics
+          swiftc -O ios/Lumen/StreamExtractor.swift /tmp/main.swift -o /tmp/test_real_yt_avplayer -framework AVFoundation -framework Network -framework CoreGraphics
           /tmp/test_real_yt_avplayer
 
       - name: Run Lumen v3.0 14-Step AVFoundation, SafeArea & State Machine Verification Suite
