@@ -85,13 +85,13 @@ final class LumenWebModel: ObservableObject {
         get { VideoQuality(rawValue: preferredQualityRaw) ?? .p720 }
         set {
             preferredQualityRaw = newValue.rawValue
-            nativePlayer.selectQuality(newValue)
+            playerManager.selectQuality(newValue)
             pushPreferredQualityToWebView(newValue)
             objectWillChange.send()
         }
     }
 
-    let nativePlayer = NativePlayerController()
+    let playerManager = LumenPlayerManager()
     weak var webView: WKWebView?
 
     private var sleepTimer: Timer?
@@ -102,25 +102,31 @@ final class LumenWebModel: ObservableObject {
     private var lastDockInset: CGFloat = -1
 
     init() {
-        nativePlayer.selectedQuality = VideoQuality(rawValue: preferredQualityRaw) ?? .p720
-        nativePlayer.activeQualityBadge = nativePlayer.selectedQuality.shortBadge
+        let initialQuality = VideoQuality(rawValue: preferredQualityRaw) ?? .p720
+        playerManager.selectedQuality = initialQuality
+        playerManager.updateConfig(
+            sponsorBlock: sponsorBlockEnabled,
+            playbackRate: playbackRate,
+            autoPiP: autoPiPEnabled,
+            preferredQuality: initialQuality
+        )
 
-        playerCancellable = nativePlayer.objectWillChange.sink { [weak self] _ in
+        playerCancellable = playerManager.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async {
                 self?.objectWillChange.send()
             }
         }
-        nativePlayer.onToast = { [weak self] msg in
+        playerManager.onToast = { [weak self] msg in
             self?.showToast(msg)
         }
-        nativePlayer.onWebPlayerVisibilityChange = { [weak self] expandedActive in
+        playerManager.onWebPlayerVisibilityChange = { [weak self] expandedActive in
             self?.syncWebAudioGuard(expandedActive: expandedActive)
         }
-        nativePlayer.onPlaybackStateChanged = { [weak self] _ in
+        playerManager.onPlaybackStateChanged = { [weak self] _ in
             guard let self = self else { return }
-            self.syncWebAudioGuard(expandedActive: self.nativePlayer.isVisible && !self.nativePlayer.isMinimized)
+            self.syncWebAudioGuard(expandedActive: self.playerManager.showsExpandedSurface)
         }
-        nativePlayer.onHistoryPing = { [weak self] videoId, currentTime, duration, isInitial in
+        playerManager.onHistoryPing = { [weak self] videoId, currentTime, duration, isInitial in
             self?.reportHistoryToWebView(
                 videoId: videoId,
                 currentTime: currentTime,
@@ -128,8 +134,11 @@ final class LumenWebModel: ObservableObject {
                 isInitial: isInitial
             )
         }
-        nativePlayer.onPiPClosedPauseWebView = { [weak self] in
+        playerManager.onPiPClosedPauseWebView = { [weak self] in
             self?.pauseAllWebMedia()
+        }
+        playerManager.onRequestVideoDetailRoute = { [weak self] videoId in
+            self?.ensureWatchDetailPageLoaded(for: videoId)
         }
     }
 
@@ -157,7 +166,7 @@ final class LumenWebModel: ObservableObject {
     }
 
     func syncWebAudioGuard(expandedActive: Bool) {
-        let audioBlocking = nativePlayer.isVisible || nativePlayer.isPiPActive || nativePlayer.isPlaying
+        let audioBlocking = playerManager.isVisible || playerManager.isPlaying
         DispatchQueue.main.async {
             let js = "window.__lumenSetNativePlayerActive && window.__lumenSetNativePlayerActive(\(expandedActive ? "true" : "false"), \(audioBlocking ? "true" : "false"));"
             self.webView?.evaluateJavaScript(js, completionHandler: nil)
@@ -185,13 +194,16 @@ final class LumenWebModel: ObservableObject {
 
     func pauseAllWebMedia() {
         DispatchQueue.main.async {
-            self.webView?.evaluateJavaScript("window.__lumenPauseAllMedia ? window.__lumenPauseAllMedia() : document.querySelectorAll('video,audio').forEach(m=>m.pause());", completionHandler: nil)
+            self.webView?.evaluateJavaScript(
+                "window.__lumenPauseAllMedia ? window.__lumenPauseAllMedia() : document.querySelectorAll('video,audio').forEach(m=>m.pause());",
+                completionHandler: nil
+            )
         }
     }
 
     private func reportHistoryToWebView(videoId: String, currentTime: Double, duration: Double, isInitial: Bool) {
-        let safeTitle = jsonEscaped(nativePlayer.currentTitle)
-        let safeAuthor = jsonEscaped(nativePlayer.currentAuthor)
+        let safeTitle = jsonEscaped(playerManager.currentTitle)
+        let safeAuthor = jsonEscaped(playerManager.currentAuthor)
         let js = """
         window.__lumenReportHistory && window.__lumenReportHistory(
           \(jsonEscaped(videoId)),
@@ -216,6 +228,78 @@ final class LumenWebModel: ObservableObject {
         return "\"\""
     }
 
+    // MARK: - Video Detail Synchronization (Guarantees Restoring from Mini/PiP/Fullscreen Opens Full Video Detail)
+
+    func ensureWatchDetailPageLoaded(for videoId: String) {
+        isShortsRoute = false
+        isRootTabRoute = false
+        syncWebAudioGuard(expandedActive: true)
+
+        let targetURLString = "https://m.youtube.com/watch?v=\(videoId)"
+        if let currentURL = webView?.url,
+           let comps = URLComponents(url: currentURL, resolvingAgainstBaseURL: false),
+           comps.path == "/watch",
+           comps.queryItems?.first(where: { $0.name == "v" })?.value == videoId {
+            // Already on exact watch detail route — ensure scroll is cleanly at top of metadata
+            webView?.evaluateJavaScript("window.scrollTo({ top: 0, behavior: 'instant' });", completionHandler: nil)
+            return
+        }
+
+        // Navigate WebView directly to the full video detail page (title, channel, subscribe, comments, related)
+        let js = """
+        (function() {
+          var vid = \(jsonEscaped(videoId));
+          var targetPath = '/watch?v=' + encodeURIComponent(vid);
+          if (location.pathname === '/watch' && new URLSearchParams(location.search).get('v') === vid) {
+            window.scrollTo(0, 0);
+            return;
+          }
+          var existingLink = document.querySelector('a[href*="/watch?v=' + vid + '"]');
+          if (existingLink) {
+            existingLink.click();
+            return;
+          }
+          location.assign('https://m.youtube.com' + targetPath);
+        })();
+        """
+        DispatchQueue.main.async {
+            if let wv = self.webView {
+                wv.evaluateJavaScript(js) { _, error in
+                    if error != nil, let url = URL(string: targetURLString) {
+                        wv.load(URLRequest(url: url))
+                    }
+                }
+            }
+        }
+    }
+
+    func expandCurrentVideoDetail() {
+        guard let vid = playerManager.currentVideoId else { return }
+        ensureWatchDetailPageLoaded(for: vid)
+        playerManager.expandFromMini(triggerRouteSync: false)
+    }
+
+    func minimizeToBrowse() {
+        playerManager.minimizeToMini()
+        isShortsRoute = false
+
+        let js = """
+        (function() {
+          if (location.pathname === '/watch') {
+            var homeLink = document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]');
+            if (homeLink) { homeLink.click(); return; }
+            location.assign('https://m.youtube.com/');
+          }
+        })();
+        """
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+        activeTab = .home
+        isRootTabRoute = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            self.syncWebAudioGuard(expandedActive: false)
+        }
+    }
+
     // MARK: - Navigation & Native Search
 
     func selectTab(_ tab: LumenTab) {
@@ -227,8 +311,8 @@ final class LumenWebModel: ObservableObject {
 
         if tab == .shorts {
             handleEnterShorts()
-        } else if nativePlayer.isVisible && !nativePlayer.isMinimized {
-            nativePlayer.minimizeForBrowsing()
+        } else if playerManager.showsExpandedSurface {
+            playerManager.minimizeToMini()
         }
 
         let targetPath = tab.destinationPath
@@ -255,9 +339,9 @@ final class LumenWebModel: ObservableObject {
             return
         }
         suggestTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 160_000_000)
-            guard !Task.isCancelled else { return }
-            guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled,
+                  let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
                   let url = URL(string: "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=es&q=\(encoded)") else { return }
             do {
                 let (data, _) = try await URLSession.shared.data(from: url)
@@ -281,8 +365,8 @@ final class LumenWebModel: ObservableObject {
         searchSuggestions = []
         isRootTabRoute = false
         isShortsRoute = false
-        if nativePlayer.isVisible && !nativePlayer.isMinimized {
-            nativePlayer.minimizeForBrowsing()
+        if playerManager.showsExpandedSurface {
+            playerManager.minimizeToMini()
         }
         if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
            let url = URL(string: "https://m.youtube.com/results?search_query=\(encoded)") {
@@ -298,13 +382,13 @@ final class LumenWebModel: ObservableObject {
         } else {
             isRootTabRoute = false
         }
-        lastSafeBottom = -1 // Re-sync metrics on route transitions
+        lastSafeBottom = -1
     }
 
     func handleWatchVideo(_ videoId: String) {
         isShortsRoute = false
         isRootTabRoute = false
-        nativePlayer.openVideo(
+        playerManager.openVideo(
             videoId: videoId,
             autoPiP: autoPiPEnabled,
             sponsorBlock: sponsorBlockEnabled,
@@ -315,23 +399,23 @@ final class LumenWebModel: ObservableObject {
     }
 
     func handleLeaveWatch() {
-        if nativePlayer.isVisible {
-            nativePlayer.minimizeForBrowsing()
+        // Never interrupt fullscreen or PiP on background WebView navigation events
+        if playerManager.state == .expanded {
+            playerManager.minimizeToMini()
         }
-        syncWebAudioGuard(expandedActive: false)
+        syncWebAudioGuard(expandedActive: playerManager.showsExpandedSurface)
     }
 
     func handleEnterShorts() {
         isShortsRoute = true
-        if nativePlayer.isVisible {
-            // Stop and dismiss mini-player cleanly on Shorts so it NEVER overlaps Shorts video or UI
-            nativePlayer.close()
+        if playerManager.isVisible {
+            playerManager.close()
         }
         syncWebAudioGuard(expandedActive: false)
     }
 
     func syncConfig() {
-        nativePlayer.updateConfig(
+        playerManager.updateConfig(
             sponsorBlock: sponsorBlockEnabled,
             playbackRate: playbackRate,
             autoPiP: autoPiPEnabled,
@@ -351,36 +435,18 @@ final class LumenWebModel: ObservableObject {
         webView?.reload()
     }
 
-    func goHomeInstant() {
-        selectTab(.home)
-    }
-
-    func minimizeToHome() {
-        nativePlayer.minimizeForBrowsing()
-        activeTab = .home
-        isShortsRoute = false
-        isRootTabRoute = true
-        let js = """
-        (function() {
-          var a = document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]');
-          if (a) { a.click(); return; }
-          if (location.pathname !== '/') { location.assign('https://m.youtube.com/'); }
-        })();
-        """
-        webView?.evaluateJavaScript(js, completionHandler: nil)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            self.syncWebAudioGuard(expandedActive: false)
-        }
-    }
-
     func goBack() {
         if isSearchActive {
             isSearchActive = false
             searchSuggestions = []
             return
         }
-        if nativePlayer.isVisible && !nativePlayer.isMinimized {
-            minimizeToHome()
+        if playerManager.isFullscreen {
+            playerManager.exitFullscreen()
+            return
+        }
+        if playerManager.isExpanded {
+            minimizeToBrowse()
             return
         }
         if webView?.canGoBack == true {
@@ -408,7 +474,7 @@ final class LumenWebModel: ObservableObject {
                 t.invalidate()
                 self.sleepTimer = nil
                 self.sleepRemainingSeconds = 0
-                self.nativePlayer.pause()
+                self.playerManager.pause()
                 self.pauseAllWebMedia()
                 self.showToast("Temporizador finalizado — vídeo pausado")
             }
@@ -479,7 +545,7 @@ struct YouTubeWebView: UIViewRepresentable {
         model.webView = webView
 
         WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "LumenYouTubeAdBlockerV5",
+            forIdentifier: "LumenYouTubeAdBlockerV6",
             encodedContentRuleList: AdBlockEngine.contentBlockerJSON
         ) { ruleList, _ in
             DispatchQueue.main.async {
@@ -536,13 +602,13 @@ struct YouTubeWebView: UIViewRepresentable {
                     self.model.showSettingsSheet = true
                 case "seek":
                     if let sec = body["seconds"] as? Double {
-                        self.model.nativePlayer.seek(to: sec)
+                        self.model.playerManager.seek(to: sec)
                     } else if let secInt = body["seconds"] as? Int {
-                        self.model.nativePlayer.seek(to: Double(secInt))
+                        self.model.playerManager.seek(to: Double(secInt))
                     }
                 case "webActualQuality":
                     if let label = body["label"] as? String {
-                        self.model.nativePlayer.syncWebFallbackBadge(label)
+                        self.model.playerManager.syncWebFallbackBadge(label)
                     }
                 case "toast":
                     if let msg = body["message"] as? String {
@@ -558,8 +624,7 @@ struct YouTubeWebView: UIViewRepresentable {
             DispatchQueue.main.async {
                 self.model.canGoBack = webView.canGoBack
                 self.model.syncConfig()
-                let expanded = self.model.nativePlayer.isVisible && !self.model.nativePlayer.isMinimized
-                self.model.syncWebAudioGuard(expandedActive: expanded)
+                self.model.syncWebAudioGuard(expandedActive: self.model.playerManager.showsExpandedSurface)
             }
         }
 

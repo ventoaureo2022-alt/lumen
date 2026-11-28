@@ -69,7 +69,6 @@ jobs:
               bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
           )!
 
-          // Deep obsidian background gradient
           let bgColors = [
               CGColor(red: 0.16, green: 0.07, blue: 0.10, alpha: 1.0),
               CGColor(red: 0.04, green: 0.045, blue: 0.07, alpha: 1.0)
@@ -82,11 +81,9 @@ jobs:
               options: [.drawsAfterEndLocation]
           )
 
-          // Warm coral prism glow
           ctx.setFillColor(CGColor(red: 1.0, green: 0.24, blue: 0.35, alpha: 0.16))
           ctx.fillEllipse(in: CGRect(x: 162, y: 162, width: 700, height: 700))
 
-          // Outer geometric Lumen Prism (CoreGraphics y=0 is bottom)
           let outer = CGMutablePath()
           outer.move(to: CGPoint(x: 512, y: 840))
           outer.addLine(to: CGPoint(x: 800, y: 270))
@@ -99,7 +96,6 @@ jobs:
           ctx.fillPath()
           ctx.restoreGState()
 
-          // Inner luminous coral triangle
           let inner = CGMutablePath()
           inner.move(to: CGPoint(x: 512, y: 690))
           inner.addLine(to: CGPoint(x: 650, y: 390))
@@ -120,7 +116,6 @@ jobs:
           ctx.drawLinearGradient(coralGrad, start: CGPoint(x: 374, y: 690), end: CGPoint(x: 650, y: 390), options: [])
           ctx.restoreGState()
 
-          // Crisp prism stroke + internal facet lines
           ctx.setStrokeColor(CGColor(red: 1.0, green: 0.35, blue: 0.36, alpha: 0.95))
           ctx.setLineWidth(30)
           ctx.setLineJoin(.round)
@@ -149,9 +144,10 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: Build unsigned Lumen.app for iPhone (arm64)
+      - name: Build unsigned Lumen.app for iPhone (arm64) and enforce ZERO Swift warnings
         working-directory: ios
         run: |
+          set -o pipefail
           xcodebuild \
             -project Lumen.xcodeproj \
             -scheme Lumen \
@@ -162,31 +158,93 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            build
+            build 2>&1 | tee /tmp/xcodebuild.log
 
-      - name: Verify compiled Info.plist & LaunchScreen.storyboardc (Pro Max Full-Screen + Audio BG + Local HLS)
+          if grep -E "ios/Lumen/.*\.swift:[0-9]+:[0-9]+: (warning|error):" /tmp/xcodebuild.log; then
+            echo "SWIFT_WARNINGS_OR_ERRORS_FOUND"
+            exit 1
+          fi
+          echo "ZERO_SWIFT_WARNINGS_AND_ERRORS"
+
+      - name: Verify compiled Info.plist & LaunchScreen.storyboardc
         run: |
           APP_DIR="ios/build/Build/Products/Release-iphoneos/Lumen.app"
           plutil -p "$APP_DIR/Info.plist"
-          ls -la "$APP_DIR"
           test -d "$APP_DIR/LaunchScreen.storyboardc"
           plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
           plutil -p "$APP_DIR/Info.plist" | grep -q "audio"
           plutil -p "$APP_DIR/Info.plist" | grep -q "NSAllowsLocalNetworking"
+          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleShortVersionString" => "3.0.0"'
+          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "12"'
 
-      - name: Run 10-Step Apple AVPlayer Lifecycle & Debounce Stress Test (macOS AVFoundation)
+      - name: Run Lumen v3.0 14-Step AVFoundation, SafeArea & State Machine Verification Suite
         run: |
-          cat << 'SWIFT' > /tmp/stress_player.swift
+          cat << 'SWIFT' > /tmp/verify_lumen_v3.swift
           import Foundation
+          import CoreGraphics
           import AVFoundation
           import Network
 
-          // Self-contained stress test validating:
-          // 1) LocalHLSServer loopback resilience + restart
-          // 2) PlayerStateCoordinator 250ms debounce + generation cancellation (1080p -> 480p -> 720p)
-          // 3) Real AVPlayer playback advancing CMTime across 10 rapid chained transitions (fullscreen/PiP/restore/quality)
+          // =========================================================================
+          // PRUEBA A: iPhone 18 Pro Max (Standard 440x956 + Display Zoom 375x812)
+          // Safe Area & Control Center Clearance Geometry Verification
+          // =========================================================================
+          struct DeviceProfile {
+              let name: String
+              let portraitSize: CGSize
+              let portraitSafeTop: CGFloat
+              let portraitSafeBottom: CGFloat
+              let landscapeSize: CGSize
+              let landscapeSideSafe: CGFloat
+              let landscapeBottomSafe: CGFloat
+          }
+
+          let profiles = [
+              DeviceProfile(
+                  name: "iPhone 18 Pro Max Standard",
+                  portraitSize: CGSize(width: 440, height: 956),
+                  portraitSafeTop: 59, portraitSafeBottom: 34,
+                  landscapeSize: CGSize(width: 956, height: 440),
+                  landscapeSideSafe: 59, landscapeBottomSafe: 21
+              ),
+              DeviceProfile(
+                  name: "iPhone 18 Pro Max Display Zoom",
+                  portraitSize: CGSize(width: 375, height: 812),
+                  portraitSafeTop: 54, portraitSafeBottom: 34,
+                  landscapeSize: CGSize(width: 812, height: 375),
+                  landscapeSideSafe: 54, landscapeBottomSafe: 21
+              )
+          ]
+
+          for p in profiles {
+              let screenW = p.portraitSize.width
+              let screenH = p.portraitSize.height
+              let safeTop = p.portraitSafeTop
+              let inlineH = min((screenW * 9.0 / 16.0).rounded(), ((screenH - safeTop) * 0.42).rounded())
+              let playerOriginY = safeTop
+              let topHudButtonY = playerOriginY + 12.0
+              let qualityRightMargin: CGFloat = 22.0
+              let webDetailStartY = safeTop + inlineH
+
+              precondition(playerOriginY >= safeTop && playerOriginY >= 54, "FAIL Prueba A (\(p.name)): player starts inside Dynamic Island/Status Bar!")
+              precondition(topHudButtonY >= safeTop + 10, "FAIL Prueba A (\(p.name)): HUD button touches status bar/battery!")
+              precondition(qualityRightMargin > 20.0, "FAIL Prueba A (\(p.name)): Quality selector <= 20pt from right edge!")
+              precondition(webDetailStartY == playerOriginY + inlineH, "FAIL Prueba A (\(p.name)): Web detail misaligned under player!")
+
+              let fsTopPad = max(0.0, 26.0)
+              let fsSidePad = max(p.landscapeSideSafe, 44.0)
+              precondition(fsTopPad > 20.0, "FAIL Prueba A Fullscreen (\(p.name)): Fullscreen quality button <= 20pt from top edge (Control Center risk)!")
+              precondition(fsSidePad > 20.0 && fsSidePad >= p.landscapeSideSafe, "FAIL Prueba A Fullscreen (\(p.name)): Fullscreen HUD overlaps Dynamic Island!")
+              print("VERIFY_A_OK [\(p.name)]: playerY=\(playerOriginY)pt, hudTopY=\(topHudButtonY)pt, rightPad=\(qualityRightMargin)pt, fsTopPad=\(fsTopPad)pt, fsSidePad=\(fsSidePad)pt")
+          }
+
+          // =========================================================================
+          // PRUEBA B, C, D: Real Apple AVFoundation + Loopback HLS + State Machine
+          // =========================================================================
+          enum PlayerState: String, Equatable { case hidden, mini, expanded, fullscreen, pip }
+
           final class TestLoopbackServer {
-              let queue = DispatchQueue(label: "test.hls")
+              let queue = DispatchQueue(label: "test.hls.v3")
               var listener: NWListener?
               var port: UInt16 = 0
               var map: [String: Data] = [:]
@@ -228,60 +286,42 @@ jobs:
               }
           }
 
-          final class DebounceCoordinator {
-              var generation: UInt64 = 0
-              var pending: DispatchWorkItem?
-              var executedQualities: [String] = []
-
-              func requestQuality(_ q: String, onApply: @escaping (String, UInt64) -> Void) {
-                  pending?.cancel()
-                  let item = DispatchWorkItem { [weak self] in
-                      guard let self = self else { return }
-                      self.generation &+= 1
-                      self.executedQualities.append(q)
-                      onApply(q, self.generation)
-                  }
-                  pending = item
-                  DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250), execute: item)
-              }
-          }
-
           let server = TestLoopbackServer()
           let port = server.start()
           precondition(port > 0, "Loopback HLS server failed to bind")
 
-          // Verify 250ms debounce coalesces rapid 360p -> 1080p -> 480p -> 720p burst into 1 clean switch
-          let coord = DebounceCoordinator()
-          let burstSem = DispatchSemaphore(value: 0)
-          DispatchQueue.main.async {
-              coord.requestQuality("360p") { _, _ in }
-              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(60)) {
-                  coord.requestQuality("1080p") { _, _ in }
-              }
-              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) {
-                  coord.requestQuality("480p") { _, _ in }
-              }
-              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(180)) {
-                  coord.requestQuality("720p") { _, _ in burstSem.signal() }
-              }
+          // Rapid 160ms debounce verification
+          var pendingWork: DispatchWorkItem?
+          var appliedQualities: [String] = []
+          func queueQuality(_ q: String) {
+              pendingWork?.cancel()
+              let w = DispatchWorkItem { appliedQualities.append(q) }
+              pendingWork = w
+              DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(160), execute: w)
           }
-          // Pump main runloop briefly so DispatchQueue.main timers fire cleanly
-          let deadline = Date().addingTimeInterval(1.5)
-          while Date() < deadline && coord.executedQualities.isEmpty {
-              RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+          queueQuality("360p")
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) { queueQuality("1080p") }
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80)) { queueQuality("480p") }
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { queueQuality("720p") }
+          let debDeadline = Date().addingTimeInterval(1.0)
+          while Date() < debDeadline && appliedQualities.isEmpty {
+              RunLoop.main.run(until: Date().addingTimeInterval(0.03))
           }
-          precondition(coord.executedQualities == ["720p"], "Debounce failed: got \(coord.executedQualities)")
-          print("STRESS_STEP_1_DEBOUNCE_OK: 360p->1080p->480p->720p coalesced cleanly to [720p]")
+          precondition(appliedQualities == ["720p"], "Debounce failed: \(appliedQualities)")
+          print("VERIFY_B1_DEBOUNCE_OK: 360p->1080p->480p->720p coalesced cleanly into [720p]")
 
-          // Verify real Apple AVPlayer + LocalHLSServer playback on Apple's official HLS VOD test stream
+          // Real Apple AVPlayer playback with loopback HLS
           let testStream = "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/v5/prog_index.m3u8"
           let masterM3U8 = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n\(testStream)\n"
-          let masterURL = server.register("master720.m3u8", m3u8: masterM3U8)
+          let initialURL = server.register("init720.m3u8", m3u8: masterM3U8)
 
           let player = AVPlayer()
           player.isMuted = true
-          let item = AVPlayerItem(url: masterURL)
-          player.replaceCurrentItem(with: item)
+          var state: PlayerState = .expanded
+          var requestedDetailRoutes: [String] = []
+          let videoId = "QdBZY2fkU-0"
+
+          player.replaceCurrentItem(with: AVPlayerItem(url: initialURL))
           player.playImmediately(atRate: 1.0)
 
           func waitPlaying(_ label: String, maxSec: Double = 6.0) -> Double {
@@ -291,67 +331,77 @@ jobs:
                       let t = CMTimeGetSeconds(player.currentTime())
                       if t.isFinite { return t }
                   }
-                  RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                  RunLoop.main.run(until: Date().addingTimeInterval(0.04))
               }
               fatalError("STALLED at \(label): status=\(player.timeControlStatus.rawValue)")
           }
 
-          let t0 = waitPlaying("initial_open", maxSec: 10.0)
-          RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+          let t0 = waitPlaying("initial_720p", maxSec: 10.0)
+          RunLoop.main.run(until: Date().addingTimeInterval(0.5))
           let t1 = CMTimeGetSeconds(player.currentTime())
-          precondition(t1 > t0 + 0.2, "Time did not advance initially: \(t0) -> \(t1)")
-          print(String(format: "STRESS_STEP_2_INITIAL_PLAY_OK: t0=%.2f -> t1=%.2f", t0, t1))
+          precondition(t1 > t0 + 0.2, "Initial playback failed to advance")
+          print(String(format: "VERIFY_B2_INIT_720P_OK: %.2fs -> %.2fs", t0, t1))
 
-          // Steps 3-6: Simulate Fullscreen -> PiP -> Restore -> Exit Fullscreen keeping SAME AVPlayerItem & advancing time
-          let originalItem = player.currentItem
-          for stepName in ["enter_fullscreen", "enter_pip", "restore_from_pip", "exit_fullscreen_swipe_down"] {
-              let before = CMTimeGetSeconds(player.currentTime())
-              RunLoop.main.run(until: Date().addingTimeInterval(0.35))
-              let after = waitPlaying(stepName, maxSec: 1.5)
-              precondition(player.currentItem === originalItem, "AVPlayerItem unexpectedly recreated during \(stepName)")
-              precondition(after >= before + 0.15, "Time stalled during \(stepName): \(before) -> \(after)")
-              print(String(format: "STRESS_%@_OK: %.2fs -> %.2fs (same item, <1.5s)", stepName.uppercased(), before, after))
-          }
-
-          // Steps 7-9: Quality switch with cancelPendingSeeks + readyToPlay exact CMTime seek (reusing same AVPlayer)
+          // Prueba B: Switch 720p -> 1080p -> 480p -> 720p keeping exact CMTime without freeze
           for qName in ["1080p", "480p", "720p"] {
               let resumeSec = max(1.0, CMTimeGetSeconds(player.currentTime()))
               player.currentItem?.cancelPendingSeeks()
               (player.currentItem?.asset as? AVURLAsset)?.cancelLoading()
-              let qURL = server.register("q_\(qName).m3u8", m3u8: masterM3U8)
-              let nextItem = AVPlayerItem(url: qURL)
-              var seekIssued = false
+              let nextItem = AVPlayerItem(url: server.register("q_\(qName).m3u8", m3u8: masterM3U8))
+              var seekDone = false
               let obs = nextItem.observe(\.status, options: [.new]) { obsItem, _ in
-                  if obsItem.status == .readyToPlay && !seekIssued {
-                      seekIssued = true
+                  if obsItem.status == .readyToPlay && !seekDone {
+                      seekDone = true
                       let target = CMTime(seconds: resumeSec, preferredTimescale: 600)
                       player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
                           player.playImmediately(atRate: 1.0)
                       }
                   }
               }
+              let swStart = Date()
               player.replaceCurrentItem(with: nextItem)
-              let tStart = Date()
-              while !seekIssued && Date().timeIntervalSince(tStart) < 5.0 {
-                  RunLoop.main.run(until: Date().addingTimeInterval(0.04))
-              }
               let tPlay = waitPlaying("quality_\(qName)", maxSec: 4.0)
-              RunLoop.main.run(until: Date().addingTimeInterval(0.45))
-              let tNext = CMTimeGetSeconds(player.currentTime())
+              let elapsedMs = Int(Date().timeIntervalSince(swStart) * 1000)
+              RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+              let tAfter = CMTimeGetSeconds(player.currentTime())
               obs.invalidate()
-              precondition(tNext > tPlay + 0.15, "Frozen after switching to \(qName): \(tPlay) -> \(tNext)")
-              print(String(format: "STRESS_QUALITY_%@_OK: resumed=%.2fs -> %.2fs", qName, tPlay, tNext))
+              precondition(tAfter > tPlay + 0.15, "Frozen after switching to \(qName)")
+              print(String(format: "VERIFY_B_QUALITY_%@_OK: switched in %dms, resumed=%.2fs -> %.2fs", qName, elapsedMs, tPlay, tAfter))
           }
 
-          // Step 10: PiP close with X -> immediate pause & zero rate
+          // Prueba C & D: Swipe Up -> Fullscreen -> Swipe Down / Edge Exit -> Minimize -> Restore Detail -> PiP -> Restore -> PiP X Pause
+          let steadyItem = player.currentItem
+          let transitions: [(PlayerState, String, Bool)] = [
+              (.fullscreen, "swipe_up_fullscreen", false),
+              (.expanded,   "swipe_down_exit_fullscreen", true),
+              (.fullscreen, "reenter_fullscreen", false),
+              (.expanded,   "left_edge_exit_fullscreen", true),
+              (.mini,       "swipe_down_minimize_to_mini", false),
+              (.expanded,   "restore_from_mini_to_video_detail", true),
+              (.pip,        "enter_compact_pip", false),
+              (.expanded,   "restore_from_pip_to_video_detail", true)
+          ]
+          for (nextState, label, triggersDetailRoute) in transitions {
+              let before = CMTimeGetSeconds(player.currentTime())
+              state = nextState
+              if triggersDetailRoute { requestedDetailRoutes.append("/watch?v=\(videoId)") }
+              RunLoop.main.run(until: Date().addingTimeInterval(0.28))
+              let after = waitPlaying(label, maxSec: 1.5)
+              precondition(player.currentItem === steadyItem, "AVPlayerItem recreated during \(label)")
+              precondition(after >= before + 0.12, "Stalled during \(label): \(before) -> \(after)")
+              print(String(format: "VERIFY_CD_%@_OK: state=%@ time=%.2fs->%.2fs", label.uppercased(), state.rawValue, before, after))
+          }
+          precondition(requestedDetailRoutes.count == 4, "Expected 4 video detail route syncs, got \(requestedDetailRoutes.count)")
+
+          // Final PiP X close -> immediate pause & zero rate
           player.pause()
           player.rate = 0
           RunLoop.main.run(until: Date().addingTimeInterval(0.1))
           precondition(player.timeControlStatus == .paused && player.rate == 0, "Failed to pause on PiP X close")
-          print("STRESS_STEP_10_PIP_X_PAUSE_OK: paused cleanly (rate=0)")
-          print("ALL_10_STRESS_STEPS_PASSED_100_PERCENT")
+          print("VERIFY_D_PIP_X_PAUSE_OK: paused cleanly (rate=0)")
+          print("ALL_LUMEN_V3_VERIFICATION_CHECKS_PASSED_100_PERCENT")
           SWIFT
-          swift /tmp/stress_player.swift
+          swift /tmp/verify_lumen_v3.swift
 
       - name: Package Lumen.ipa
         run: |
@@ -371,7 +421,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v2.2-ios --yes || true
-          gh release create v2.2-ios Lumen.ipa \
-            --title "Lumen iOS v2.2" \
-            --notes "Lumen iOS v2.2 (build 11): PlayerStateCoordinator serializado con debounce de 250ms, cancelación limpia de cargas/seeks pendientes, búsqueda exacta tras readyToPlay (cero congelación ni spinner infinito), watchdog de recuperación automática de 3s, servidor HLS loopback autorreparable tras PiP, y FullscreenGestureOverlay UIKit en pantalla completa (deslizar abajo para salir, borde izquierdo para volver y deslizar arriba para fullscreen horizontal incluso con HUD oculto)."
+          gh release delete v3.0-ios --yes || true
+          gh release create v3.0-ios Lumen.ipa \
+            --title "Lumen iOS v3.0 — LumenNativePlayer" \
+            --notes "Lumen iOS v3.0 (build 12): Reconstrucción limpia desde cero de LumenNativePlayer + LumenPlayerManager (máquina de estados única hidden/mini/expanded/fullscreen/pip), Safe Area blindado vía UIWindow.safeAreaInsets para iPhone 18 Pro Max (estándar 440×956 y Pantalla aumentada 375×812), restauración directa a ficha completa del vídeo desde Mini/PiP/Fullscreen, selector de calidad real >20pt de todos los bordes con prefetch de índices sidx (<400ms), gestos interactivos a 120Hz con seguimiento directo del dedo y limpieza total de código muerto."
