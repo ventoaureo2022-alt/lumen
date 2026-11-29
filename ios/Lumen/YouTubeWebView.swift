@@ -143,7 +143,7 @@ final class LumenWebModel: ObservableObject {
             self.syncWebAudioGuard(expandedActive: self.engine.showsExpandedSurface)
             if playing, !self.didShowGestureHint {
                 self.didShowGestureHint = true
-                self.showToast("Mantén pulsado el vídeo para PiP · desliza abajo para mini")
+                self.showToast("Mantén pulsado = 2x | desliza abajo = mini | salir de la app = PiP")
             }
         }
         engine.onPiPClosedPauseWebView = { [weak self] in

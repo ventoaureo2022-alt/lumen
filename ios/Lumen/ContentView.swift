@@ -79,7 +79,11 @@ struct ContentView: View {
                     }()
                     // Shorts plays inside the browse WebView, so the root player stays invisible there
                     // unless the user is explicitly in the expanded/fullscreen surface.
-                    let playerVisible = engine.isVisible && (!model.isShortsRoute || engine.showsExpandedSurface)
+                    // While the floating window owns the video the overlay stays MOUNTED at the same
+                    // frame (never resized, never reparented) but transparent: moving the WKWebView
+                    // while WebKit hands the decoded frames to PiP is what made the transition stutter.
+                    let playerVisible = engine.isVisible && engine.mode != .pip
+                        && (!model.isShortsRoute || engine.showsExpandedSurface)
                     LumenPlayerView(
                         model: model,
                         engine: engine,
@@ -579,13 +583,13 @@ struct SettingsSheet: View {
                 }
 
                 Section("Reproducción, Segundo Plano y PiP") {
-                    Toggle("PiP con pulsación larga en el vídeo", isOn: $model.autoPiPEnabled)
+                    Toggle("PiP automático al salir de la app", isOn: $model.autoPiPEnabled)
                         .onChange(of: model.autoPiPEnabled) { _ in model.syncConfig() }
 
                     Toggle("Audio del navegador en segundo plano", isOn: $model.backgroundAudioEnabled)
                         .onChange(of: model.backgroundAudioEnabled) { _ in model.syncConfig() }
 
-                    Text("Gestos: toque = controles · doble toque = ±10 s · arrastre horizontal = buscar · desliza arriba = pantalla completa · desliza abajo = mini · mantén pulsado = PiP")
+                    Text("Gestos: toque = controles · doble toque = ±10 s · mantén pulsado = 2x · desliza arriba = pantalla completa · desliza abajo = mini · salir de la app = PiP")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }

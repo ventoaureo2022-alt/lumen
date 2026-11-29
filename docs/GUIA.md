@@ -22,15 +22,15 @@ Cliente personal de YouTube sin anuncios. Repositorio: `ventoaureo2022-alt/lumen
 |---|---|
 | Toque | Mostrar / ocultar HUD |
 | Doble toque izquierda / derecha | −10 s / +10 s |
-| Arrastre horizontal | Buscar con vista previa; un único seek al soltar |
 | Deslizar arriba | Pantalla completa |
 | Deslizar abajo | Mini reproductor (nunca PiP) |
-| **Mantener pulsado 0,6 s** | **Picture-in-Picture** |
-| Salir / bloquear la app | Sin PiP automático (no molesta) |
+| **Mantener pulsado** | **2× mientras mantienes** (al soltar vuelve a la velocidad elegida) |
+| Salir de la app (gesto Home) | PiP automático del sistema si iOS lo concede (línea `autoPiP …` en Diagnóstico) |
+| Bloquear la app | Sin PiP; se guarda el segundo exacto |
 
 Los gestos se detectan **dentro de la página** (escudo `div#lumen-gesture-shield`, `pointer-events:auto`).
 Es la única vía con activación de usuario real: `evaluateJavaScript` no la transporta y WebKit
-rechaza el PiP solicitado desde nativo.
+rechaza el PiP solicitado desde nativo (`fullscreenPermitted` exige gesto en el documento).
 
 ## Secciones y su lógica
 
@@ -42,7 +42,7 @@ rechaza el PiP solicitado desde nativo.
 | Calidad | Envía la petición a la IFrame API y **muestra la resolución real** del decoder (`Auto` cuando decide AVFoundation) |
 | Velocidad | `setPlaybackRate` del player |
 | SponsorBlock | Salta patrocinadores con la API pública |
-| PiP con pulsación larga | Gobierna el gesto (desactivado = no hace nada) |
+| PiP al salir de la app | Pide al sistema PiP automático al pasar a segundo plano; sin gesto no hay PiP garantizable |
 | Audio del navegador en segundo plano | Gobierna los manejadores de visibilidad de la página web |
 | Temporizador | Pausa la reproducción al agotarse |
 | Diagnóstico | Copia el anillo de logs (incluye `PREVIOUS CRASH` si la app se cerró) |
@@ -52,7 +52,14 @@ rechaza el PiP solicitado desde nativo.
 1. **Vídeo con pantalla bloqueada sin PiP**: WebKit pausa el `<video>` al suspenderse la app. Con PiP
    activo sí continúa; sin PiP, Lumen guarda el segundo exacto y reanuda al volver.
 2. **Calidad forzada en HLS/MSE**: AVFoundation decide la rendition; la píldora informa la real.
-3. **PiP sin gesto**: imposible con vídeo web. Solo se consigue con un gesto dentro de la página.
+3. **PiP sin gesto**: WebKit exige activación de usuario **dentro** de la página web y el gesto Home
+   nunca la concede. Al salir de la app Lumen solicita el PiP automático del sistema y **verifica**
+   `webkitPresentationMode`; si iOS no lo concede (ajuste `Ajustes → General → Picture in Picture →
+   Iniciar PiP automáticamente`), no hay PiP sin un gesto en la página. Eso no se puede puentear desde
+   la app: no es una decisión de diseño.
+4. **Transición PiP ↔ app**: WebKit mueve los fotogramas entre la capa inline y la ventana flotante.
+   Lumen no redimensiona el `WKWebView`, no fuerza `play()` y desactiva watchdog/negro durante 2,6 s
+   para no convertir ese cambio de capa en un parón.
 
 ## Cómo leer un Diagnóstico
 
@@ -66,6 +73,9 @@ rechaza el PiP solicitado desde nativo.
 | `player bootstrapped` | El player está listo (evita el guard de 14 s) |
 | `page gestures alive` | La capa de gestos in-page entrega eventos |
 | `pip diag {…}` | `supported`, `hasBeenActive`, `armed`, `mode` |
+| `autoPiP … mode=…` | Veredicto real del intento de PiP al salir de la app |
+| `postPiP resume …` | Cómo volvió el vídeo de PiP (`already-playing` = sin parón) |
+| `speedBoost 2x/off base=…` | Se activó/desactivó la pulsación larga 2× |
 | `PiP entered / rejected` | Resultado real del PiP |
 | `PREVIOUS CRASH …` | Excepción nativa de la sesión anterior |
 

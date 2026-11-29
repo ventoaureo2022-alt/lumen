@@ -179,8 +179,13 @@ final class LumenPlaybackEngine: ObservableObject {
     private var blackFrameRecoveries = 0
     private var lastPiPHotspotRect: CGRect?
     private var lastPiPHotspotArmed = false
-    /// "button" when the HUD icon started it, "gesture" when the in-page swipe did.
+    /// "button" when the HUD icon started it, "gesture" when the in-page swipe did,
+    /// "background" when the app left the foreground (iOS automatic PiP territory).
     private var piPRequestSource: String = "gesture"
+    /// No recovery heuristic may act while WebKit re-attaches the inline video layer after a PiP move.
+    private var pipTransitionUntil: Date = .distantPast
+    private var lastAutoPiPAttemptAt: Date = .distantPast
+    private var isSpeedBoostHeld: Bool = false
 
     // In-page gesture scrub bookkeeping (horizontal drag = scrubbing)
     private var scrubBaseTime: Double = 0
@@ -332,6 +337,10 @@ final class LumenPlaybackEngine: ObservableObject {
     func handleWillResignActive() {
         snapshotPositionForBackground()
         saveCurrentHistory(force: true)
+        if isSpeedBoostHeld { holdSpeedBoost(false) }
+        // Deliberately NO PiP request here: willResignActive also fires for Control Center, the app
+        // switcher peek and incoming calls, and a floating window there would be the exact accidental
+        // PiP the user rejected. Only a real background transition (below) asks for it.
     }
 
     private func snapshotPositionForBackground() {
@@ -339,21 +348,44 @@ final class LumenPlaybackEngine: ObservableObject {
         if pos.isFinite && pos > 0 { resumeTargetSecond = pos }
     }
 
-    /// Enters background WITHOUT requesting PiP: WebKit rejects PiP without user activation, so the
-    /// only safe actions are snapshotting the position and keeping the audio session + grace task alive.
+    /// Enters background and hands the video to iOS AUTOMATIC PiP. A scripted PiP request is rejected
+    /// by WebKit without an in-page gesture (`fullscreenPermitted` checks the document user gesture),
+    /// and a Home swipe never grants one, so the system is the only honest route: when it moves the
+    /// video into the floating window the real `webkitPresentationMode` arrives via `onPiPStateChanged`.
+    /// Audio session + grace task keep the network alive while that decision is made.
     func handleDidEnterBackground() {
         guard !isInBackground else { return }
-        // No automatic PiP here: leaving the app (home gesture, lock, app switch) must not spawn a
-        // floating window. PiP is only the explicit long-press on the video.
         isInBackground = true
         isAutoResuming = false
         resumeProbeDepth = 0
         isCompactPiPAnchor = false
+        if isSpeedBoostHeld { holdSpeedBoost(false) }
         snapshotPositionForBackground()
         saveCurrentHistory(force: true)
         beginGracefulBackgroundTask()
         guard isVisible, shouldBePlaying, currentVideoId != nil, !isPiPActive else { return }
         LumenAudioSession.shared.ensureActive()
+        attemptAutomaticPiP()
+    }
+
+    /// Leaving the app is the Premium gesture for PiP on iPhone; this is the only place that asks for
+    /// it. Returns silently when the system refuses (no toast over the Home animation, no fake state):
+    /// `readPresentationMode` is the source of truth and every verdict goes to Diagnostics.
+    private func attemptAutomaticPiP() {
+        guard autoPiPEnabled, isVisible, currentVideoId != nil, shouldBePlaying, !isPiPActive else { return }
+        guard Date().timeIntervalSince(lastAutoPiPAttemptAt) > 2.0 else { return }
+        lastAutoPiPAttemptAt = Date()
+        piPRequestSource = "background"
+        LumenAudioSession.shared.ensureActive()
+        embedEngine.tryBackgroundPiP { [weak self] verdict in
+            guard let self = self else { return }
+            LumenDiag.log("autoPiP \(verdict)")
+            guard verdict.contains("mode=picture-in-picture") else { return }
+            self.isPiPActive = true
+            self.isRestoringFromPiP = false
+            self.pipTransitionUntil = Date().addingTimeInterval(2.6)
+            if self.mode != .fullscreen { self.mode = .pip }
+        }
     }
 
     func handleWillEnterForeground() {
@@ -361,6 +393,7 @@ final class LumenPlaybackEngine: ObservableObject {
         endGracefulBackgroundTask()
         LumenAudioSession.shared.ensureActive()
         isCompactPiPAnchor = false
+        pipTransitionUntil = Date().addingTimeInterval(2.6)
         foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
         lastProgressAt = Date()
         bufferingSince = nil
@@ -953,15 +986,27 @@ final class LumenPlaybackEngine: ObservableObject {
         isPiPActive = false
         isCompactPiPAnchor = false
         isRestoringFromPiP = false
+        pipTransitionUntil = Date().addingTimeInterval(2.6)
 
         if isRestoring {
             mode = .expanded
             onWebPlayerVisibilityChange?(true)
-            if let vid = currentVideoId {
-                onRequestVideoDetailRoute?(vid)
-            }
-            if shouldBePlaying, !isPlaying, embedEngine.isReadyForCommands, !isInBackground {
-                embedEngine.playVideo()
+            foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
+            lastProgressAt = Date()
+            bufferingSince = nil
+            recoveryAttempts = 0
+            // Nothing is forced in the same runloop as the transition. The old code called playVideo()
+            // (and navigated the browse page) while WebKit was still re-attaching the inline layer,
+            // which is exactly the pause-resume the user saw when coming back from the floating window.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                guard let self = self, !self.isInBackground, !self.isPiPActive else { return }
+                let target = max(self.clock.currentTime, self.lastConfirmedTime)
+                self.embedEngine.recoverFromBuffering(at: target) { outcome in
+                    LumenDiag.log("postPiP resume \(outcome)")
+                }
+                if let vid = self.currentVideoId {
+                    self.onRequestVideoDetailRoute?(vid)
+                }
             }
             LumenDiag.log("PiP exited restoring")
         } else if !videoPaused {
@@ -1032,19 +1077,25 @@ final class LumenPlaybackEngine: ObservableObject {
             enterFullscreen()
         case "swipeDown":
             handleSwipeDownGesture()
-        case "pipTap", "pipLongPress":
-            if autoPiPEnabled {
-                startCompactPiP(fromPageGesture: true)
-            } else {
-                onToast?("PiP desactivado en Ajustes")
-            }
+        case "speedBoost":
+            holdSpeedBoost(value > 1.5)
         default:
             break
         }
     }
 
-    /// Swipe down = the natural "minimize" gesture, and the ONLY place where real user activation
-    /// exists for WebKit PiP. PiP first, in-app mini player as a guaranteed fallback.
+    /// Long press = 2x while the finger stays down (YouTube Premium map). It is a held state, never a
+    /// setting: releasing the finger, or leaving the app, always restores the user's chosen rate.
+    private func holdSpeedBoost(_ active: Bool) {
+        guard currentVideoId != nil, isSpeedBoostHeld != active else { return }
+        isSpeedBoostHeld = active
+        embedEngine.setPlaybackRate(active ? 2.0 : playbackRate)
+        let label = active ? "2x" : "off"
+        LumenDiag.log("speedBoost \(label) base=\(playbackRate)")
+    }
+
+    /// Swipe down = the natural "minimize" gesture, in-app only. It never opens the floating window:
+    /// leaving the app is what asks iOS for PiP, and the mini player is the guaranteed in-app path.
     private func handleSwipeDownGesture() {
         // A downward swipe is the natural "minimize" gesture and must NEVER pop the PiP window:
         // users leave the player this way all the time and the floating window was intrusive.
@@ -1180,6 +1231,8 @@ final class LumenPlaybackEngine: ObservableObject {
             if pipMode == "picture-in-picture" {
                 self.isPiPActive = true
                 self.isRestoringFromPiP = false
+                self.pipTransitionUntil = Date().addingTimeInterval(2.6)
+                self.foregroundGraceUntil = Date().addingTimeInterval(2.6)
                 if self.mode != .fullscreen {
                     self.mode = .pip
                 }
@@ -1227,7 +1280,8 @@ final class LumenPlaybackEngine: ObservableObject {
         engine.onBlackFrame = { [weak self] msg in
             guard let self = self else { return }
             LumenDiag.log("blackFrame \(msg)")
-            guard self.blackFrameRecoveries < 2, !self.isInBackground else { return }
+            guard self.blackFrameRecoveries < 2, !self.isInBackground,
+                  Date() >= self.pipTransitionUntil else { return }
             self.blackFrameRecoveries += 1
             self.embedEngine.repaintAfterReparent()
             let target = max(self.clock.currentTime, self.lastConfirmedTime)
@@ -1314,6 +1368,9 @@ final class LumenPlaybackEngine: ObservableObject {
     private func runWatchdogTick() {
         guard isVisible, let vid = currentVideoId else { return }
         let now = Date()
+        // Stand down while WebKit re-attaches the inline layer after a PiP move: the element is not
+        // stalled there, it is switching renderers, and "recovering" it is the stutter itself.
+        guard now >= pipTransitionUntil else { return }
         guard watchdogEvaluator.shouldTriggerRecovery(
             shouldBePlaying: shouldBePlaying,
             embedState: embedState,

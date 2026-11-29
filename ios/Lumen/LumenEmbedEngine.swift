@@ -331,6 +331,31 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
+    /// Asks the page for PiP at the exact moment the app leaves the foreground. WebKit honours this
+    /// only together with iOS automatic PiP; the verdict (and the real presentation mode) is what
+    /// gets logged, so a refusal is visible instead of being guessed.
+    func tryBackgroundPiP(completion: ((String) -> Void)? = nil) {
+        if isFallbackWatchMode {
+            evaluate("var v=document.querySelector('video'); if(v && v.webkitSetPresentationMode){v.webkitSetPresentationMode('picture-in-picture');}")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.readPresentationMode(after: 0) { mode in
+                    completion?("mode=\(mode ?? "-")")
+                }
+            }
+            return
+        }
+        webView.evaluateJavaScript(
+            "window.__lumenTryBackgroundPiP ? window.__lumenTryBackgroundPiP() : 'no-bridge';"
+        ) { [weak self] result, _ in
+            let verdict = (result as? String) ?? "unknown"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.readPresentationMode(after: 0) { mode in
+                    completion?("\(verdict) mode=\(mode ?? "-")")
+                }
+            }
+        }
+    }
+
     /// Reads the real presentation mode of the main <video>. nil when there is no video element.
     func readPresentationMode(after delay: TimeInterval, completion: @escaping (String?) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in

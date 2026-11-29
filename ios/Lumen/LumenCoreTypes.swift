@@ -487,6 +487,11 @@ enum LumenEmbedConfig {
 
             v.addEventListener('webkitpresentationmodechanged', function() {
               try {
+                // Grace window: while WebKit moves the decoded frames between the inline layer and the
+                // floating window the element legitimately stops painting inline. Every recovery
+                // heuristic (black frame, watchdog) must stand down for a moment or it fights the
+                // transition itself and produces the pause-resume the user sees.
+                window.__lumenPipGraceUntil = performance.now() + 3000;
                 const mode = v.webkitPresentationMode || 'inline';
                 post({ type: 'pipState', mode: mode, paused: Boolean(v.paused) });
               } catch (e) {}
@@ -542,7 +547,8 @@ enum LumenEmbedConfig {
               // While the video is in Picture-in-Picture it legitimately stops painting inline, so
               // that state must never be reported as a black frame.
               const pipNow = (v && v.webkitPresentationMode === 'picture-in-picture');
-              if (v && !pipNow && !v.paused && v.readyState >= 2 && v.__lumenLastFrameAt &&
+              const pipGrace = Boolean(window.__lumenPipGraceUntil && performance.now() < window.__lumenPipGraceUntil);
+              if (v && !pipNow && !pipGrace && !v.paused && v.readyState >= 2 && v.__lumenLastFrameAt &&
                   performance.now() - v.__lumenLastFrameAt > 1500 && !window.__lumenBlack) {
                 window.__lumenBlack = true;
                 post({ type: 'blackFrame', msg: 'rs=' + v.readyState + ' vh=' + (v.videoHeight || 0) +
@@ -756,9 +762,20 @@ enum LumenEmbedConfig {
             try {
               window.__lumenHoldPiP = true;
               v.webkitSetPresentationMode('picture-in-picture');
-              post({ type: 'pipState', mode: pipMode(v), paused: !!v.paused });
+              const after = pipMode(v);
+              // A refusal normally arrives as no change at all (WebKit does not always throw), and a
+              // stuck hold flag would block the page from restoring its own inline presentation.
+              if (after !== 'picture-in-picture') {
+                setTimeout(function() {
+                  if (pipMode(v) !== 'picture-in-picture') { window.__lumenHoldPiP = false; }
+                }, 1500);
+              }
+              post({ type: 'pipState', mode: after, paused: !!v.paused });
             }
-            catch (e) { post({ type: 'pipFailed', reason: 'exception:' + (e && e.name ? e.name : 'unknown') }); }
+            catch (e) {
+              window.__lumenHoldPiP = false;
+              post({ type: 'pipFailed', reason: 'exception:' + (e && e.name ? e.name : 'unknown') });
+            }
           }
           window.__lumenPiPArmed = false;
           window.__lumenHoldPiP = false;
@@ -772,13 +789,23 @@ enum LumenEmbedConfig {
               try {
                 const target = ev && ev.target ? ev.target : null;
                 const mode = target ? (target.webkitPresentationMode || 'inline') : 'inline';
+                window.__lumenLastPresentationMode = mode;
+                window.__lumenPipGraceUntil = performance.now() + 3000;
                 if (mode === 'inline') { window.__lumenHoldPiP = false; }
                 post({ type: 'pipState', mode: mode, paused: target ? !!target.paused : false });
               } catch (e) {}
             };
             window.addEventListener('webkitpresentationmodechanged', reportPresentation, true);
             window.addEventListener('webkitpresentationmodechanged', function(ev) {
-              try { ev.stopImmediatePropagation(); } catch (e) {}
+              // Freeze ONLY the entry transition: YouTube's player reacts to it by forcing the video
+              // back inline, which made PiP flash and vanish. The exit-to-inline transition must reach
+              // the page, otherwise the player keeps its own state and the video looks paused until
+              // native forces play() again a second later.
+              try {
+                if (window.__lumenLastPresentationMode === 'picture-in-picture') {
+                  ev.stopImmediatePropagation();
+                }
+              } catch (e) {}
             }, true);
             const videoProto = window.HTMLVideoElement && HTMLVideoElement.prototype;
             const nativeSetMode = videoProto ? videoProto.webkitSetPresentationMode : null;
@@ -791,6 +818,14 @@ enum LumenEmbedConfig {
           } catch (e) {}
           // evaluateJavaScript carries no user activation: the real PiP trigger is the in-page hotspot gesture.
           window.__lumenEnterPiP = function() { performPiP(); };
+          // Called natively the instant the app leaves the foreground. WebKit only honours it when iOS
+          // automatic PiP takes the video over; the verdict is logged in Diagnostics, never toasted.
+          window.__lumenTryBackgroundPiP = function() {
+            const current = getMainVideo();
+            if (pipMode(current) === 'picture-in-picture') return 'already';
+            performPiP();
+            return 'requested';
+          };
           window.__lumenInstallPiPHotspot = function(left, top, w, h) {
             try {
               var el = document.getElementById('lumen-pip-hotspot');
@@ -831,9 +866,9 @@ enum LumenEmbedConfig {
             });
           };
 
-          // In-page gesture shield: a transparent layer that turns raw touches into native gestures and
-          // is the ONLY place with real user activation for WebKit PiP (swipe down). Its z-index sits
-          // one step below the PiP hotspot so the PiP button keeps full priority.
+          // In-page gesture shield: a transparent layer that turns raw touches into native gestures.
+          // It no longer enters PiP (that is the system's job when the app is left): down = mini,
+          // up = fullscreen, tap = controls, double tap = +/-10 s, hold = 2x while held.
           function installGestureShield() {
             try {
               if (document.getElementById('lumen-gesture-shield')) return;
@@ -847,12 +882,29 @@ enum LumenEmbedConfig {
               let active = false, startX = 0, startY = 0, startAt = 0, moved = false;
               let panActive = false, panOrient = 0, lastTapAt = 0, lastTapX = 0, scrubbing = false;
               let pendingTapTimer = null;
+              let holdSpeedTimer = null, holdSpeedActive = false;
+              // Long press = 2x while the finger stays down (Premium gesture map). Releasing always
+              // restores the chosen rate, so the boost can never be left on by accident.
+              function clearHoldSpeed() {
+                if (holdSpeedTimer) { clearTimeout(holdSpeedTimer); holdSpeedTimer = null; }
+                if (holdSpeedActive) {
+                  holdSpeedActive = false;
+                  post({ type: 'gesture', action: 'speedBoost', value: 1.0 });
+                }
+              }
               const W = function() { return Math.max(1, window.innerWidth || 375); };
 
               el.addEventListener('touchstart', function(e) {
+                clearHoldSpeed();
                 if (e.touches.length !== 1) { active = false; return; }
                 active = true; moved = false; panActive = false; panOrient = 0; scrubbing = false;
                 startX = e.touches[0].clientX; startY = e.touches[0].clientY; startAt = Date.now();
+                holdSpeedTimer = setTimeout(function() {
+                  holdSpeedTimer = null;
+                  if (!active || panActive || moved) return;
+                  holdSpeedActive = true;
+                  post({ type: 'gesture', action: 'speedBoost', value: 2.0 });
+                }, 600);
               }, { passive: true });
 
               el.addEventListener('touchmove', function(e) {
@@ -862,6 +914,7 @@ enum LumenEmbedConfig {
                 if (!panActive && (Math.abs(dx) > 14 || Math.abs(dy) > 14)) {
                   panActive = true;
                   panOrient = (Math.abs(dx) > Math.abs(dy)) ? 1 : -1;
+                  clearHoldSpeed();
                 }
                 if (panActive && panOrient === 1) {
                   /* no scrub */
@@ -879,15 +932,14 @@ enum LumenEmbedConfig {
                 const dx = t ? (t.clientX - startX) : 0;
                 const dy = t ? (t.clientY - startY) : 0;
                 const dt = Date.now() - startAt;
+                const wasHeld = holdSpeedActive;
+                clearHoldSpeed();
                 if (scrubbing) {
                   post({ type: 'gesture', action: 'scrubEnd', value: Math.max(-1, Math.min(1, dx / W())) });
                   return;
                 }
-                if (!panActive && !moved && dt >= 600) {
-                  // Deliberate gesture: long-press on the video = PiP. Unambiguous, so a normal
-                  // downward swipe (minimize) or leaving the app never pops the floating window.
-                  post({ type: 'gesture', action: 'pipLongPress', value: 0 });
-                  performPiP();
+                if (wasHeld) {
+                  // The long press already did its job (2x while held); never also count it as a tap.
                   return;
                 }
                 if (!panActive && !moved) {
@@ -910,9 +962,9 @@ enum LumenEmbedConfig {
                 }
                 if (panOrient === -1 && dt < 800) {
                   if (dy > 70) {
-                    // REAL user activation lives here: run PiP synchronously in the touchend handler.
+                    // Downward swipe = in-app gesture only. It must NEVER hijack the floating window:
+                    // leaving the app is what asks iOS for PiP (system automatic PiP).
                     post({ type: 'gesture', action: 'swipeDown', value: 0 });
-                    performPiP();
                     return;
                   }
                   if (dy < -70) {

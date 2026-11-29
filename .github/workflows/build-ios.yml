@@ -208,7 +208,7 @@ jobs:
           plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
           plutil -extract UIBackgroundModes.0 raw -o - "$APP_DIR/Info.plist" | grep -qx audio
           plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleShortVersionString" => "5.1.0"'
-          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "46"'
+          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "47"'
 
       - name: Run 5-Point Instrumented [LUMEN_FINAL_CHECK] Suite on REAL WebKit WKWebView + LumenCoreTypes + LumenLocalStore
         run: |
@@ -672,7 +672,8 @@ jobs:
           precondition(bridgeScript.contains("lumen-gesture-shield"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_GESTURE_SHIELD")
           precondition(bridgeScript.contains("__lumenInstallPiPHotspot"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_PIP_HOTSPOT")
           precondition(bridgeScript.contains("__lumenRecoverBuffering"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_RECOVERY")
-          precondition(bridgeScript.contains("pipLongPress"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_LONGPRESS_PIP")
+          precondition(bridgeScript.contains("speedBoost"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_HOLD_2X")
+          precondition(bridgeScript.contains("__lumenTryBackgroundPiP"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_BACKGROUND_PIP")
           precondition(bridgeScript.contains("readObservedQuality"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_QUALITY_PROBE")
           print("[LUMEN_FINAL_CHECK] BRIDGE_CONTRACT=PASS")
 
