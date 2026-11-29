@@ -45,7 +45,8 @@ func playbackCheck(label: String, plan: LumenPlaybackPlan, builder: LumenItemBui
             return (false, "playback did not advance (t=\(player.currentTime().seconds), duration=\(duration))")
         }
         let target = duration.isFinite && duration > 20 ? duration * 0.5 : 10
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        // The 1-arg seek resolves to the async overload inside an async context.
+        _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
         let seeked = waitUntil(15) { abs(player.currentTime().seconds - target) < 6 }
         player.pause()
         let bitrate = item.accessLog()?.events.last?.indicatedBitrate ?? 0
