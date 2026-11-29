@@ -651,7 +651,7 @@ jobs:
           // =========================================================================
           // CHECK 5: Compact PiP (160x90) -> Close with 'X' (isRestoring == false) -> Instant Pause
           // =========================================================================
-          let pipAnchor = LumenEmbedConfig.compactPiPSize
+          let pipAnchor = CGSize(width: 160, height: 90)
           harness.webView.frame = NSRect(origin: .zero, size: NSSize(width: pipAnchor.width, height: pipAnchor.height))
           harness.eval("window.__lumenEnterPiP && window.__lumenEnterPiP();")
           harness.pump(seconds: 0.5)
