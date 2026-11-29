@@ -114,11 +114,15 @@ jobs:
           if [ "$SIZE" -lt 1500000 ]; then echo "BINARY_TOO_SMALL"; exit 1; fi
           lipo -archs "$EXEC" | grep -q "arm64"
           echo "ARCH=arm64"
-          strings "$EXEC" | grep -q "lumen-native-pipeline-v1"
+          # Dump strings once: piping straight into `grep -q` makes strings die on SIGPIPE
+          # under `pipefail` and reports a bogus failure.
+          strings "$EXEC" > /tmp/lumen_strings.txt || true
+          test -s /tmp/lumen_strings.txt
+          grep -q "lumen-native-pipeline-v1" /tmp/lumen_strings.txt
           echo "PIPELINE_MARKER=PASS"
-          strings "$EXEC" | grep -q "LumenPlayerEngine"
+          grep -q "LumenPlayerEngine" /tmp/lumen_strings.txt
           echo "NATIVE_PLAYER_SYMBOL=PASS"
-          if strings "$EXEC" | grep -q "WKWebView"; then
+          if grep -q "WKWebView" /tmp/lumen_strings.txt; then
             echo "WEBVIEW_REFERENCE_FOUND (la app nueva no debe usar WebKit)"
             exit 1
           fi
