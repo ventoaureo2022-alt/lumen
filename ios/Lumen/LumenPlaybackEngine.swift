@@ -546,7 +546,7 @@ final class LumenPlaybackEngine: ObservableObject {
         // A new page means a new shield: the first gesture must prove itself again.
         pageGesturesAlive = false
         scrubBaseTime = 0
-        lastScrubSendAt = .distantPast
+        scrubPreviewTime = nil
 
         clock.currentTime = resumeSec
         clock.duration = 0
@@ -789,7 +789,7 @@ final class LumenPlaybackEngine: ObservableObject {
         blackFrameRecoveries = 0
         pageGesturesAlive = false
         scrubBaseTime = 0
-        lastScrubSendAt = .distantPast
+        scrubPreviewTime = nil
         cancelPlaybackSupervision()
         needsUserPlayTap = false
         bootstrappedCurrentVideo = false
