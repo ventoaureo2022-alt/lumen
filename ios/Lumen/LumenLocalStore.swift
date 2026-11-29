@@ -49,10 +49,24 @@ struct LumenRSSVideo: Identifiable, Equatable {
     }
 }
 
+struct LumenQueueItem: Codable, Identifiable, Equatable {
+    var id: String { videoId }
+    let videoId: String
+    var title: String
+    var channelName: String
+    var channelId: String
+    var addedAt: Date
+
+    var thumbnailURL: URL? {
+        URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
+    }
+}
+
 private struct LumenLocalLibraryPayload: Codable {
     var version: Int = 1
     var history: [LumenHistoryItem]
     var subscriptions: [LumenSubscription]
+    var queue: [LumenQueueItem]?
 }
 
 // MARK: - Local Persistence & Free RSS Feed Store (LumenLocalStore.shared)
@@ -62,6 +76,7 @@ final class LumenLocalStore: ObservableObject {
 
     @Published private(set) var history: [LumenHistoryItem] = []
     @Published private(set) var subscriptions: [LumenSubscription] = []
+    @Published private(set) var queue: [LumenQueueItem] = []
     @Published private(set) var subscriptionFeed: [LumenRSSVideo] = []
     @Published private(set) var isRefreshingFeed: Bool = false
 
@@ -154,6 +169,49 @@ final class LumenLocalStore: ObservableObject {
             self.history.removeAll()
             self.persistToDisk()
         }
+    }
+
+    // MARK: - Manual Play Queue (Autoplay Next Without Login)
+
+    func enqueue(videoId: String, title: String, channelName: String, channelId: String) {
+        let cleanId = LumenEmbedConfig.sanitizeVideoId(videoId)
+        guard !cleanId.isEmpty else { return }
+        let item = LumenQueueItem(
+            videoId: cleanId,
+            title: title.isEmpty ? "Vídeo" : title,
+            channelName: channelName.isEmpty ? "Lumen" : channelName,
+            channelId: channelId,
+            addedAt: Date()
+        )
+        DispatchQueue.main.async {
+            // De-duplicate: a video already queued is not appended twice.
+            if !self.queue.contains(where: { $0.videoId == cleanId }) {
+                self.queue.append(item)
+                self.persistToDisk()
+            }
+        }
+    }
+
+    func removeFromQueue(videoId: String) {
+        DispatchQueue.main.async {
+            self.queue.removeAll { $0.videoId == videoId }
+            self.persistToDisk()
+        }
+    }
+
+    func clearQueue() {
+        DispatchQueue.main.async {
+            self.queue.removeAll()
+            self.persistToDisk()
+        }
+    }
+
+    /// Pops the next item (FIFO) and persists. Must be called on the main thread.
+    func dequeueNext() -> LumenQueueItem? {
+        guard !queue.isEmpty else { return nil }
+        let item = queue.removeFirst()
+        persistToDisk()
+        return item
     }
 
     // MARK: - Local Subscriptions (Works Without Google Login)
@@ -270,10 +328,11 @@ final class LumenLocalStore: ObservableObject {
         }
         self.history = payload.history
         self.subscriptions = payload.subscriptions
+        self.queue = payload.queue ?? []
     }
 
     private func persistToDisk() {
-        let payload = LumenLocalLibraryPayload(history: history, subscriptions: subscriptions)
+        let payload = LumenLocalLibraryPayload(history: history, subscriptions: subscriptions, queue: queue)
         let targetURL = fileURL
         ioQueue.async {
             guard let data = try? JSONEncoder().encode(payload) else { return }
@@ -282,7 +341,7 @@ final class LumenLocalStore: ObservableObject {
     }
 
     func exportJSONString() -> String? {
-        let payload = LumenLocalLibraryPayload(history: history, subscriptions: subscriptions)
+        let payload = LumenLocalLibraryPayload(history: history, subscriptions: subscriptions, queue: queue)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? enc.encode(payload) else { return nil }

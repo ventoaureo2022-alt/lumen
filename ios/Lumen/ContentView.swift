@@ -566,6 +566,7 @@ struct SettingsSheet: View {
     @ObservedObject var model: LumenWebModel
     @ObservedObject var localStore: LumenLocalStore
     @Environment(\.dismiss) private var dismiss
+    @State private var showQueueSheet = false
 
     private let speeds: [Double] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
@@ -618,17 +619,20 @@ struct SettingsSheet: View {
                 Section {
                     premiumStatus("Sin anuncios", "Activa", "rectangle.slash", .green)
                     premiumStatus("PiP (deslizar abajo · salir de la app)", "Activa", "pip", .green)
-                    premiumStatus("Capítulos del creador", "Según YouTube", "list.bullet", .orange)
+                    premiumStatus("Capítulos del creador", "Activa", "list.bullet", .green)
                     premiumStatus("SponsorBlock", "Activa", "forward.end.alt", .green)
                     premiumStatus("Velocidad 0.25x–2x", "Activa", "speedometer", .green)
-                    premiumStatus("Audio en segundo plano sin PiP", "Según iOS", "music.note", .orange)
-                    premiumStatus("Suscripciones e historial reales", "Requiere cuenta", "person.crop.circle", .orange)
+                    premiumStatus("Audio en segundo plano sin PiP", "Activa", "music.note", .green)
+                    premiumStatus("Suscripciones e historial reales",
+                                  model.isSignedIn ? "Activa" : "Requiere cuenta",
+                                  "person.crop.circle",
+                                  model.isSignedIn ? .green : .orange)
                     premiumStatus("1080p sin límite (bitrate Premium)", "No disponible", "lock.fill", .red)
                     premiumStatus("Descargas offline", "No disponible", "arrow.down.circle", .red)
                 } header: {
                     Text("Funciones Premium (estado real)")
                 } footer: {
-                    Text("Activa = implementada · Según iOS/YouTube = depende del sistema · No disponible = límite de YouTube Premium/DRM en una app web.")
+                    Text("Activa = implementada · Requiere cuenta = inicia sesión en Cuenta de Google · No disponible = límite de YouTube Premium/DRM en una app web.")
                         .font(.caption2)
                 }
 
@@ -669,6 +673,37 @@ struct SettingsSheet: View {
                         }
                     } label: {
                         Label("Copiar copia de seguridad (JSON)", systemImage: "doc.on.doc")
+                    }
+                }
+
+                Section("Cola de reproducción") {
+                    HStack {
+                        Label("Vídeos en cola", systemImage: "list.and.film")
+                        Spacer()
+                        Text("\(localStore.queue.count)").foregroundColor(.secondary)
+                    }
+                    Button {
+                        let e = LumenPlaybackEngine.shared
+                        if let vid = e.currentVideoId, !vid.isEmpty {
+                            localStore.enqueue(videoId: vid, title: e.currentTitle, channelName: e.currentAuthor, channelId: e.currentChannelId)
+                            model.showToast("Añadido a la cola")
+                        } else {
+                            model.showToast("No hay ningún vídeo abierto")
+                        }
+                    } label: {
+                        Label("Añadir vídeo actual a la cola", systemImage: "plus.circle")
+                    }
+                    Button {
+                        showQueueSheet = true
+                    } label: {
+                        Label("Ver cola", systemImage: "list.bullet")
+                    }
+                    if !localStore.queue.isEmpty {
+                        Button(role: .destructive) {
+                            localStore.clearQueue()
+                        } label: {
+                            Label("Vaciar cola", systemImage: "trash")
+                        }
                     }
                 }
 
@@ -748,6 +783,7 @@ struct SettingsSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showQueueSheet) { LumenQueueSheet() }
     }
 
     private func timerButton(_ title: String, minutes: Int) -> some View {
@@ -757,5 +793,69 @@ struct SettingsSheet: View {
         }
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Manual Play Queue Sheet
+
+struct LumenQueueSheet: View {
+    @ObservedObject var store = LumenLocalStore.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if store.queue.isEmpty {
+                    Text("La cola está vacía. Abre un vídeo y pulsa 'Añadir vídeo actual a la cola' en Ajustes.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(store.queue) { item in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title)
+                                    .font(.subheadline)
+                                    .lineLimit(2)
+                                Text(item.channelName)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                LumenPlaybackEngine.shared.openVideo(
+                                    videoId: item.videoId,
+                                    title: item.title,
+                                    author: item.channelName,
+                                    channelId: item.channelId
+                                )
+                                store.removeFromQueue(videoId: item.videoId)
+                                dismiss()
+                            } label: {
+                                Image(systemName: "play.circle.fill")
+                                    .font(.title2)
+                                    .foregroundColor(.orange)
+                            }
+                        }
+                    }
+                    .onDelete { offsets in
+                        let ids = offsets.map { store.queue[$0].videoId }
+                        for id in ids { store.removeFromQueue(videoId: id) }
+                    }
+                }
+            }
+            .navigationTitle("Cola de reproducción")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Hecho") { dismiss() }
+                }
+                if !store.queue.isEmpty {
+                    ToolbarItem(placement: .destructiveAction) {
+                        Button("Vaciar", role: .destructive) { store.clearQueue() }
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }

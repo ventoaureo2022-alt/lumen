@@ -177,6 +177,7 @@ final class LumenPlaybackEngine: ObservableObject {
     private var lastHardReloadAt: Date = .distantPast
     private var bootRecoveryCount = 0
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
+    private var backgroundAudioKeepAliveTimer: Timer?
     private var surfaceClaimSeq: UInt64 = 0
     private var surfaceClaimByOwner: [ObjectIdentifier: UInt64] = [:]
     private var needsRepaintAfterAttach = false
@@ -237,6 +238,7 @@ final class LumenPlaybackEngine: ObservableObject {
         watchdogTimer?.invalidate()
         sponsorTask?.cancel()
         chapterTask?.cancel()
+        backgroundAudioKeepAliveTimer?.invalidate()
         // Never touch UIApplication from a nonisolated deinit synchronously.
         let pendingTask = backgroundTaskId
         backgroundTaskId = .invalid
@@ -377,6 +379,32 @@ final class LumenPlaybackEngine: ObservableObject {
         guard isVisible, shouldBePlaying, currentVideoId != nil, !isPiPActive else { return }
         LumenAudioSession.shared.ensureActive()
         attemptAutomaticPiP()
+        startBackgroundAudioKeepAlive()
+    }
+
+    /// Real background audio without PiP: iOS suspends a web <video> unless audio is actively playing,
+    /// so while the app is backgrounded we keep nudging the element to play and hold the audio session
+    /// active. PiP is the stronger path; this is the fallback for when PiP is off or refused.
+    private func startBackgroundAudioKeepAlive() {
+        stopBackgroundAudioKeepAlive()
+        let bgAudio = (UserDefaults.standard.object(forKey: "backgroundAudioEnabled") as? Bool) ?? true
+        guard bgAudio, shouldBePlaying, currentVideoId != nil, !isPiPActive else { return }
+        LumenAudioSession.shared.ensureActive()
+        LumenDiag.log("bg audio keep-alive started")
+        backgroundAudioKeepAliveTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            guard self.isInBackground, self.shouldBePlaying, self.currentVideoId != nil, !self.isPiPActive else {
+                self.stopBackgroundAudioKeepAlive()
+                return
+            }
+            LumenAudioSession.shared.ensureActive()
+            self.embedEngine.playVideo()
+        }
+    }
+
+    private func stopBackgroundAudioKeepAlive() {
+        backgroundAudioKeepAliveTimer?.invalidate()
+        backgroundAudioKeepAliveTimer = nil
     }
 
     /// Leaving the app is the Premium gesture for PiP on iPhone; this is the only place that asks for
@@ -402,6 +430,7 @@ final class LumenPlaybackEngine: ObservableObject {
     func handleWillEnterForeground() {
         isInBackground = false
         endGracefulBackgroundTask()
+        stopBackgroundAudioKeepAlive()
         LumenAudioSession.shared.ensureActive()
         isCompactPiPAnchor = false
         pipTransitionUntil = Date().addingTimeInterval(2.6)
@@ -872,6 +901,7 @@ final class LumenPlaybackEngine: ObservableObject {
         sponsorSegments.removeAll()
         chapters.removeAll()
         chapterTask?.cancel()
+        stopBackgroundAudioKeepAlive()
         cancelPlaybackSupervision()
         needsUserPlayTap = false
         bootstrappedCurrentVideo = false
@@ -1173,6 +1203,7 @@ final class LumenPlaybackEngine: ObservableObject {
                 self.saveCurrentHistory(force: true)
                 self.updateNowPlaying(forcePaused: true)
                 self.onPlaybackStateChanged?(false)
+                self.advanceQueue()
 
             case .unstarted, .cued:
                 break
@@ -1475,6 +1506,14 @@ final class LumenPlaybackEngine: ObservableObject {
                 }
             }
         }
+    }
+
+    /// After a video ends naturally, play the next queued item (manual queue, no login required).
+    private func advanceQueue() {
+        guard let next = LumenLocalStore.shared.dequeueNext() else { return }
+        LumenDiag.log("queue next \(next.videoId)")
+        onToast?("Siguiente de la cola")
+        openVideo(videoId: next.videoId, title: next.title, author: next.channelName, channelId: next.channelId)
     }
 
     private func fetchArtworkAndMetadata(videoId: String) {
