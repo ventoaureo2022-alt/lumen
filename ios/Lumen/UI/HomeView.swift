@@ -6,6 +6,7 @@ struct HomeView: View {
     @EnvironmentObject private var state: LumenAppState
 
     @State private var isSearchPresented = false
+    @State private var searchPrefill = ""
     @State private var expandedSectionIDs: Set<String> = []
 
     init() {}
@@ -21,7 +22,7 @@ struct HomeView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $isSearchPresented) {
-                SearchView()
+                SearchView(initialQuery: searchPrefill)
                     .environmentObject(state)
             }
         }
@@ -123,29 +124,64 @@ struct HomeView: View {
 
     @ViewBuilder
     private var homePlaceholder: some View {
-        if state.isHomeLoading {
-            LumenLoadingRow(label: "Cargando inicio")
-        } else if let error = state.homeError {
-            LumenEmptyState(
-                icon: "square.stack.3d.up.slash",
-                title: "Sin contenido todavia",
-                message: error,
-                actionTitle: "Anadir canales",
-                action: {
-                    state.selectedTab = 2
-                }
-            )
-        } else {
-            LumenEmptyState(
-                icon: "play.rectangle.on.rectangle",
-                title: "Tu inicio esta vacio",
-                message: "Busca videos o anade canales a tus suscripciones para llenar el inicio.",
-                actionTitle: "Buscar",
-                action: {
-                    isSearchPresented = true
-                }
-            )
+        VStack(spacing: 10) {
+            if state.isHomeLoading {
+                LumenLoadingRow(label: "Cargando inicio")
+            } else if let error = state.homeError {
+                LumenEmptyState(
+                    icon: "square.stack.3d.up.slash",
+                    title: "Sin contenido todavia",
+                    message: error,
+                    actionTitle: "Anadir canales",
+                    action: {
+                        state.selectedTab = 2
+                    }
+                )
+                discoverChips
+            } else {
+                LumenEmptyState(
+                    icon: "play.rectangle.on.rectangle",
+                    title: "Tu inicio esta vacio",
+                    message: "Busca videos o anade canales a tus suscripciones para llenar el inicio.",
+                    actionTitle: "Buscar",
+                    action: {
+                        openSearch("")
+                    }
+                )
+                discoverChips
+            }
         }
+    }
+
+    /// Arranque en frio: temas reales que lanzan una busqueda de verdad.
+    private var discoverChips: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Empieza por aqui")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(LumenTheme.textSecondary)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(discoverTopics, id: \.self) { topic in
+                        LumenChip(title: topic, selected: false) {
+                            openSearch(topic)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .padding(.horizontal, -16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 24)
+    }
+
+    private let discoverTopics: [String] = ["Musica", "Documentales", "Tecnologia", "Noticias", "Aprender"]
+
+    private func openSearch(_ topic: String) {
+        searchPrefill = topic
+        isSearchPresented = true
     }
 
     @ViewBuilder

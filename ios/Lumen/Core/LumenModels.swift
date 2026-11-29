@@ -9,7 +9,7 @@ enum LumenBuild {
     /// Bumped by hand when the media pipeline contract changes.
     /// The CI greps for this exact literal inside the packaged binary.
     static let pipelineMarker = "lumen-native-pipeline-v1"
-    static let buildNumber = "62"
+    static let buildNumber = "63"
     static let marketingVersion = "6.0.0"
 }
 

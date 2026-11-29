@@ -31,7 +31,10 @@ struct SearchView: View {
     @State private var linkError: String? = nil
     @FocusState private var isQueryFocused: Bool
 
-    init() {}
+    init(initialQuery: String = "") {
+        _query = State(initialValue: initialQuery)
+        _lastSubmittedQuery = State(initialValue: initialQuery)
+    }
 
     var body: some View {
         ZStack {
@@ -43,6 +46,9 @@ struct SearchView: View {
         }
         .onAppear {
             isQueryFocused = true
+            if !query.isEmpty, state.searchResults.isEmpty, !state.isSearching {
+                state.runSearch(query)
+            }
         }
         .alert("Pega un enlace", isPresented: $isLinkAlertPresented) {
             TextField("https://youtube.com/watch?v=...", text: $linkText)

@@ -521,6 +521,36 @@ final class LumenAppState: ObservableObject {
         }
     }
 
+    // MARK: diagnostics
+
+    /// Prueba real lanzada desde Ajustes > Diagnostico: visitor, extraccion, busqueda y
+    /// relacionados. Cada paso queda escrito en el log con su resultado exacto.
+    func runDiagnosticProbe() {
+        Task {
+            diag.log("test", "== prueba de extraccion ==")
+            await LumenInnerTube.shared.ensureVisitorData(force: true)
+            do {
+                let plan = try await LumenInnerTube.shared.playbackPlan(videoId: "dQw4w9WgXcQ", quality: .auto, preferHLS: store.settings.preferHLS)
+                diag.log("test", "extraccion OK: cliente=\(plan.client) ruta=\(plan.kind) alturas=\(plan.availableHeights) live=\(plan.isLive) captions=\(plan.captions.count)")
+            } catch {
+                diag.log("test", "extraccion FALLO: \(error.localizedDescription)", isError: true)
+            }
+            do {
+                let page = try await LumenInnerTube.shared.search("lofi")
+                diag.log("test", "busqueda OK: \(page.items.count) resultados (primero \(page.items.first?.id ?? "-"))")
+            } catch {
+                diag.log("test", "busqueda FALLO: \(error.localizedDescription)", isError: true)
+            }
+            do {
+                let page = try await LumenInnerTube.shared.related(videoId: "dQw4w9WgXcQ")
+                diag.log("test", "relacionados OK: \(page.items.count) (primero \(page.items.first?.id ?? "-"))")
+            } catch {
+                diag.log("test", "relacionados FALLO: \(error.localizedDescription)", isError: true)
+            }
+            showToast("Prueba terminada: revisa el log")
+        }
+    }
+
     // MARK: settings
 
     func updateSettings(_ transform: (inout LumenSettings) -> Void) {

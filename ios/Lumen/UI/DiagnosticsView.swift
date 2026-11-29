@@ -67,30 +67,47 @@ struct DiagnosticsView: View {
     // MARK: - Acciones
 
     private var actionRow: some View {
-        HStack(spacing: 10) {
-            Button {
-                copyLog()
-            } label: {
-                Label("Copiar log", systemImage: "doc.on.doc")
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .buttonStyle(.bordered)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    state.runDiagnosticProbe()
+                } label: {
+                    Label("Probar extraccion", systemImage: "waveform.path.ecg")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(LumenTheme.accent)
 
-            ShareLink(item: diag.export()) {
-                Label("Compartir", systemImage: "square.and.arrow.up")
-                    .font(.system(size: 12, weight: .semibold))
+                Button {
+                    copyLog()
+                } label: {
+                    Label("Copiar log", systemImage: "doc.on.doc")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
 
-            Button(role: .destructive) {
-                diag.clear()
-            } label: {
-                Label("Borrar", systemImage: "trash")
-                    .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: 10) {
+                ShareLink(item: diag.export()) {
+                    Label("Compartir", systemImage: "square.and.arrow.up")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+
+                Button(role: .destructive) {
+                    diag.clear()
+                } label: {
+                    Label("Borrar", systemImage: "trash")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.bordered)
+
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.bordered)
 
-            Spacer(minLength: 0)
+            Text("La prueba pide un video real, una busqueda y relacionados, y escribe cada resultado en el log. Sirve para saber que ruta funciona en tu red.")
+                .font(.system(size: 11))
+                .foregroundStyle(LumenTheme.textTertiary)
         }
         .controlSize(.small)
     }
