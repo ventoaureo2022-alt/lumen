@@ -830,16 +830,22 @@ struct LumenPlayerView: View {
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
 
-                    // DECORATIVE ONLY: the real PiP tap is the in-page DOM hotspot armed
-                    // exactly under this glyph (WebKit needs user activation from inside the page).
-                    Image(systemName: "pip.enter")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: pipButtonSide, height: pipButtonSide)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-                        .allowsHitTesting(false)
-                        .accessibilityLabel("Picture in Picture")
+                    // Real control: requests PiP, verifies `webkitPresentationMode` and, when the
+                    // system refuses it, drops to the in-app mini player so the tap always does
+                    // something visible. The swipe-down gesture keeps the in-page (activation) path.
+                    Button {
+                        haptic(.medium)
+                        engine.startCompactPiP()
+                        scheduleHideControls()
+                    } label: {
+                        Image(systemName: engine.isPiPActive ? "pip.exit" : "pip.enter")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(engine.isPiPActive ? coralStart : .white)
+                            .frame(width: pipButtonSide, height: pipButtonSide)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                    }
+                    .accessibilityLabel(engine.isPiPActive ? "Salir de Picture in Picture" : "Picture in Picture")
                 }
                 .padding(.top, hudTopPad)
                 .padding(.horizontal, hudSidePad)

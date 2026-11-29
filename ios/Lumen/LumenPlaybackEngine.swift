@@ -167,6 +167,8 @@ final class LumenPlaybackEngine: ObservableObject {
     private var blackFrameRecoveries = 0
     private var lastPiPHotspotRect: CGRect?
     private var lastPiPHotspotArmed = false
+    /// "button" when the HUD icon started it, "gesture" when the in-page swipe did.
+    private var piPRequestSource: String = "gesture"
 
     // In-page gesture scrub bookkeeping (horizontal drag = scrubbing)
     private var scrubBaseTime: Double = 0
@@ -863,7 +865,16 @@ final class LumenPlaybackEngine: ObservableObject {
     /// `webkitSetPresentationMode` inside a real touchend: re-requesting from native would be a
     /// duplicate presentation-mode change, which WebKit aborts with a native exception (app crash).
     func startCompactPiP(fromPageGesture: Bool = false) {
-        guard isVisible, currentVideoId != nil, !isPiPActive else { return }
+        guard isVisible, currentVideoId != nil else { return }
+        if isPiPActive {
+            // Same button toggles PiP off again: real two-way logic, never a decorative glyph.
+            embedEngine.exitPictureInPicture()
+            isPiPActive = false
+            if mode == .pip { mode = .expanded }
+            LumenDiag.log("PiP exit requested from HUD")
+            return
+        }
+        piPRequestSource = fromPageGesture ? "gesture" : "button"
         LumenAudioSession.shared.ensureActive()
         isRestoringFromPiP = false
         isCompactPiPAnchor = false          // never shrink: it leaked 160x90 layouts
@@ -899,8 +910,14 @@ final class LumenPlaybackEngine: ObservableObject {
         guard !isPiPActive else { return }
         isCompactPiPAnchor = false
         isRestoringFromPiP = false
-        LumenDiag.log("PiP rejected (no presentation mode change)")
-        onToast?("PiP nativo no disponible · usa el mini reproductor")
+        LumenDiag.log("PiP rejected from \(piPRequestSource)")
+        if piPRequestSource == "button", mode != .mini, mode != .hidden {
+            // The HUD button must never be a dead tap: land on the guaranteed in-app mini player.
+            onToast?("PiP no disponible · mini reproductor activo")
+            minimizeToMini()
+        } else {
+            onToast?("PiP nativo no disponible · usa el mini reproductor")
+        }
     }
 
     /// Explicit handler for PiP exit. `isRestoring` means the user brought the app back; otherwise the
@@ -999,6 +1016,11 @@ final class LumenPlaybackEngine: ObservableObject {
         // In fullscreen, a downward swipe means "leave fullscreen" (predictable), not "start PiP".
         if mode == .fullscreen {
             exitFullscreen()
+            return
+        }
+        guard autoPiPEnabled else {
+            // The Settings toggle is wired to real behaviour, not decoration.
+            minimizeToMini()
             return
         }
         startCompactPiP(fromPageGesture: true)

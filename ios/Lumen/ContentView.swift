@@ -532,10 +532,10 @@ struct SettingsSheet: View {
                 }
 
                 Section("Reproducción, Segundo Plano y PiP") {
-                    Toggle("PiP compacto automático al salir", isOn: $model.autoPiPEnabled)
+                    Toggle("PiP automático al deslizar hacia abajo", isOn: $model.autoPiPEnabled)
                         .onChange(of: model.autoPiPEnabled) { _ in model.syncConfig() }
 
-                    Toggle("Audio con pantalla bloqueada", isOn: $model.backgroundAudioEnabled)
+                    Toggle("Audio del navegador en segundo plano", isOn: $model.backgroundAudioEnabled)
                         .onChange(of: model.backgroundAudioEnabled) { _ in model.syncConfig() }
                 }
 
