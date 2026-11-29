@@ -619,7 +619,7 @@ struct SettingsSheet: View {
                     premiumStatus("Capítulos del creador", "Activa", "list.bullet", .green)
                     premiumStatus("SponsorBlock", "Activa", "forward.end.alt", .green)
                     premiumStatus("Velocidad 0.25x–2x", "Activa", "speedometer", .green)
-                    premiumStatus("Audio en segundo plano sin PiP", "Activa", "music.note", .green)
+                    premiumStatus("Audio en segundo plano sin PiP", "Sin verificar", "music.note", .orange)
                     premiumStatus("Historial local (este iPhone)", "Activa", "clock.arrow.circlepath", .green)
                     premiumStatus("Suscripciones e historial de YouTube", "Según Google", "person.crop.circle", .orange)
                     premiumStatus("1080p sin límite (bitrate Premium)", "No disponible", "lock.fill", .red)
@@ -627,7 +627,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Funciones Premium (estado real)")
                 } footer: {
-                    Text("Activa = funciona hoy · Según Google = el login dentro de la app puede estar bloqueado por Google · No disponible = límite de YouTube Premium/DRM en una app web.")
+                    Text("Activa = funciona hoy · Sin verificar = implementada pero no probada en tu iPhone · Según Google = el login dentro de la app puede estar bloqueado por Google · No disponible = límite de YouTube Premium/DRM en una app web.")
                         .font(.caption2)
                 }
 

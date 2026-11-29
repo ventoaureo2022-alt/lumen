@@ -1,7 +1,7 @@
 # Lumen — Guía funcional (v5.1.0)
 
 Cliente personal de YouTube sin anuncios. Repositorio: `ventoaureo2022-alt/lumen`.
-Última build publicada: **5.1.0 (build 55)** · Release: `v5.1-ios` · `Lumen.ipa` sin firmar para Sideloadly.
+Última build publicada: **5.1.0 (build 56)** · Release: `v5.1-ios` · `Lumen.ipa` sin firmar para Sideloadly.
 
 ## Arquitectura en una página
 
