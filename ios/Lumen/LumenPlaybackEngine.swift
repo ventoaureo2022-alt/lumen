@@ -100,7 +100,6 @@ final class LumenPlaybackEngine: ObservableObject {
     @Published var isLoading: Bool = false
     @Published var isBuffering: Bool = false
     @Published var isPiPActive: Bool = false
-    @Published var isCompactPiPAnchor: Bool = false
     @Published var isAspectFill: Bool = false
 
     @Published var currentVideoId: String?
@@ -371,7 +370,6 @@ final class LumenPlaybackEngine: ObservableObject {
         isInBackground = true
         isAutoResuming = false
         resumeProbeDepth = 0
-        isCompactPiPAnchor = false
         if isSpeedBoostHeld { holdSpeedBoost(false) }
         snapshotPositionForBackground()
         saveCurrentHistory(force: true)
@@ -432,7 +430,6 @@ final class LumenPlaybackEngine: ObservableObject {
         endGracefulBackgroundTask()
         stopBackgroundAudioKeepAlive()
         LumenAudioSession.shared.ensureActive()
-        isCompactPiPAnchor = false
         pipTransitionUntil = Date().addingTimeInterval(2.6)
         foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
         lastProgressAt = Date()
@@ -882,7 +879,6 @@ final class LumenPlaybackEngine: ObservableObject {
         isLoading = false
         isBuffering = false
         isPiPActive = false
-        isCompactPiPAnchor = false
         isRestoringFromPiP = false
         bufferingSince = nil
         playbackNotice = nil
@@ -974,7 +970,6 @@ final class LumenPlaybackEngine: ObservableObject {
         piPRequestSource = fromPageGesture ? "gesture" : "button"
         LumenAudioSession.shared.ensureActive()
         isRestoringFromPiP = false
-        isCompactPiPAnchor = false          // never shrink: it leaked 160x90 layouts
         // NO programmatic `webkitSetPresentationMode` from native: without user activation WebKit
         // aborts it with an Objective-C exception, which is exactly the crash on the PiP button.
         // The page already requested it inside a real touchend (or is about to).
@@ -1005,7 +1000,6 @@ final class LumenPlaybackEngine: ObservableObject {
 
     private func failPiPEntry() {
         guard !isPiPActive else { return }
-        isCompactPiPAnchor = false
         isRestoringFromPiP = false
         LumenDiag.log("PiP rejected from \(piPRequestSource)")
         if piPRequestSource == "background" {
@@ -1025,7 +1019,6 @@ final class LumenPlaybackEngine: ObservableObject {
     /// system tore the PiP window down and audio must keep playing. Only the 'X' close stops playback.
     func handlePiPExited(isRestoring: Bool, videoPaused: Bool = false) {
         isPiPActive = false
-        isCompactPiPAnchor = false
         isRestoringFromPiP = false
         pipTransitionUntil = Date().addingTimeInterval(2.6)
 

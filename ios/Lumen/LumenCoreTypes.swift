@@ -101,8 +101,6 @@ enum LumenEmbedState: Int, Equatable {
 enum LumenEmbedConfig {
     static let embedHost = "https://www.youtube-nocookie.com"
     static let embedReferer = "https://lumen-video.onrender.com/"
-    static let compactPiPSize = CGSize(width: 160, height: 90)
-    /// Compact PiP anchor is intentionally NOT used anymore (it leaked 160x90 layouts).
     static let watchdogBufferingThreshold: TimeInterval = 2.5
 
     static func sanitizeVideoId(_ raw: String) -> String {

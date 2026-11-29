@@ -7,7 +7,6 @@ import AVKit
 struct LumenVideoHostView: UIViewRepresentable {
     let engine: LumenPlaybackEngine
     let mode: LumenPlayerMode
-    let isCompactPiPAnchor: Bool
 
     func makeUIView(context: Context) -> HostContainerView {
         let container = HostContainerView(frame: .zero)
@@ -553,8 +552,8 @@ struct LumenPlayerView: View {
         let playerW: CGFloat = isMini ? miniWidth : containerSize.width
         let playerH: CGFloat = isFullscreen ? containerSize.height : (isMini ? miniHeight : inlineHeight)
 
-        let surfaceW: CGFloat = engine.isCompactPiPAnchor ? LumenEmbedConfig.compactPiPSize.width : (isMini ? 72 : playerW)
-        let surfaceH: CGFloat = engine.isCompactPiPAnchor ? LumenEmbedConfig.compactPiPSize.height : (isMini ? 40 : playerH)
+        let surfaceW: CGFloat = isMini ? 72 : playerW
+        let surfaceH: CGFloat = isMini ? 40 : playerH
 
         // The PiP hotspot must sit EXACTLY under the HUD PiP button (same pads, same size).
         // The surface fills the player, so player points == surfaceView points.
@@ -580,8 +579,7 @@ struct LumenPlayerView: View {
             // Layer 1: Immortal Reparented Video Surface (NEVER recreated on mode changes!)
             LumenVideoHostView(
                 engine: engine,
-                mode: engine.mode,
-                isCompactPiPAnchor: engine.isCompactPiPAnchor
+                mode: engine.mode
             )
             .frame(width: surfaceW, height: surfaceH)
             .clipShape(RoundedRectangle(cornerRadius: isMini ? 10 : 0, style: .continuous))
