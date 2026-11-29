@@ -1032,12 +1032,17 @@ final class LumenPlaybackEngine: ObservableObject {
             // Nothing is forced in the same runloop as the transition. The old code called playVideo()
             // (and navigated the browse page) while WebKit was still re-attaching the inline layer,
             // which is exactly the pause-resume the user saw when coming back from the floating window.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self = self, !self.isInBackground, !self.isPiPActive else { return }
                 let target = max(self.clock.currentTime, self.lastConfirmedTime)
                 self.embedEngine.recoverFromBuffering(at: target) { outcome in
                     LumenDiag.log("postPiP resume \(outcome)")
                 }
+            }
+            // The browse page is synced a bit later so its navigation cannot compete with the inline
+            // video layer re-attach (that competition was a visible hitch on the way back).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self = self, !self.isInBackground, !self.isPiPActive else { return }
                 if let vid = self.currentVideoId {
                     self.onRequestVideoDetailRoute?(vid)
                 }
@@ -1275,12 +1280,15 @@ final class LumenPlaybackEngine: ObservableObject {
                     self.mode = .pip
                 }
                 // YouTube's embed pauses the video the moment it enters the floating window; that is
-                // the "PiP pausa el vídeo" the user saw. Resume right after the mode change settles.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-                    guard let self = self, self.isPiPActive, self.shouldBePlaying,
-                          self.currentVideoId != nil else { return }
-                    self.embedEngine.playVideo()
-                    LumenDiag.log("pip auto-resume")
+                // the "PiP pausa el vídeo" the user saw. Resume several times so any late re-pause is
+                // caught and the floating window never stays frozen (which looked like a stutter).
+                for delay in [0.25, 0.9, 1.7] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                        guard let self = self, self.isPiPActive, self.shouldBePlaying,
+                              self.currentVideoId != nil else { return }
+                        self.embedEngine.playVideo()
+                        LumenDiag.log("pip auto-resume \(delay)")
+                    }
                 }
             } else if self.isPiPActive {
                 // System teardown (video not paused) and app restore both mean "keep playing";
@@ -1326,7 +1334,7 @@ final class LumenPlaybackEngine: ObservableObject {
         engine.onBlackFrame = { [weak self] msg in
             guard let self = self else { return }
             LumenDiag.log("blackFrame \(msg)")
-            guard self.blackFrameRecoveries < 2, !self.isInBackground,
+            guard self.blackFrameRecoveries < 2, !self.isInBackground, !self.isPiPActive,
                   Date() >= self.pipTransitionUntil else { return }
             self.blackFrameRecoveries += 1
             self.embedEngine.repaintAfterReparent()
@@ -1416,7 +1424,7 @@ final class LumenPlaybackEngine: ObservableObject {
         let now = Date()
         // Stand down while WebKit re-attaches the inline layer after a PiP move: the element is not
         // stalled there, it is switching renderers, and "recovering" it is the stutter itself.
-        guard now >= pipTransitionUntil else { return }
+        guard now >= pipTransitionUntil, !isPiPActive else { return }
         guard watchdogEvaluator.shouldTriggerRecovery(
             shouldBePlaying: shouldBePlaying,
             embedState: embedState,
