@@ -35,7 +35,9 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            // Pure obsidian background fills behind Dynamic Island & Home Indicator
+            // Pure obsidian background fills behind Dynamic Island & Home Indicator.
+            // Only this backstop and the fullscreen canvas (layer 2) may ignore the safe area;
+            // every layout container below strictly respects it.
             obsidianBg.ignoresSafeArea()
 
             // LAYER 1: Portrait / Normal App Workspace — NATIVELY RESPECTS HARDWARE SAFE AREA (NO .ignoresSafeArea()!)
@@ -576,6 +578,26 @@ struct SettingsSheet: View {
                 }
 
                 Section {
+                    // In-memory playback diagnostics: copy the ring buffer or wipe it.
+                    HStack(spacing: 12) {
+                        Label("Diagnóstico de reproducción", systemImage: "stethoscope")
+                        Spacer(minLength: 4)
+                        Button("Copiar") {
+                            UIPasteboard.general.string = LumenDiag.snapshot()
+                            model.showToast("Diagnóstico copiado")
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Copiar diagnóstico de reproducción")
+
+                        Button("Limpiar") {
+                            LumenDiag.clear()
+                        }
+                        .font(.footnote)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Limpiar diagnóstico de reproducción")
+                    }
+
                     Button {
                         model.reload()
                         dismiss()

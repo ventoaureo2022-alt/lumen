@@ -9,6 +9,15 @@ final class LumenAppDelegate: NSObject, UIApplicationDelegate {
 
     func application(
         _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        LumenDiag.log("launch \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"))")
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
         Self.orientationLock
@@ -18,16 +27,23 @@ final class LumenAppDelegate: NSObject, UIApplicationDelegate {
         orientationLock = mask
         DispatchQueue.main.async {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            for scene in scenes {
-                for window in scene.windows {
-                    window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-                }
-                if #available(iOS 16.0, *) {
-                    let target: UIInterfaceOrientationMask = (mask == .landscape) ? .landscapeRight : .portrait
-                    let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: target)
-                    scene.requestGeometryUpdate(prefs) { _ in }
-                }
+            guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+            for window in scene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             }
+            guard #available(iOS 16.0, *) else { return }
+            let wantsLandscape = mask.contains(.landscape)
+            let deviceOrientation = UIDevice.current.orientation
+            let preferLeft = (deviceOrientation == .landscapeLeft)
+            let target: UIInterfaceOrientationMask = wantsLandscape ? (preferLeft ? .landscapeLeft : .landscapeRight) : .portrait
+            let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: target)
+            scene.requestGeometryUpdate(prefs) { error in
+                LumenDiag.log("geometry FAIL \(target.rawValue) \(error.localizedDescription)")
+                guard wantsLandscape else { return }
+                let alternate: UIInterfaceOrientationMask = preferLeft ? .landscapeRight : .landscapeLeft
+                scene.requestGeometryUpdate(UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: alternate)) { _ in }
+            }
+            LumenDiag.log("geometry → \(target.rawValue)")
         }
     }
 }
@@ -58,7 +74,6 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
 @main
 struct LumenApp: App {
     @UIApplicationDelegateAdaptor(LumenAppDelegate.self) var appDelegate
-    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         LumenAudioSession.shared.configureIfNeeded()
@@ -70,17 +85,6 @@ struct LumenApp: App {
         WindowGroup {
             ContentView()
                 .preferredColorScheme(.dark)
-        }
-        .onChange(of: scenePhase) { newPhase in
-            switch newPhase {
-            case .active:
-                LumenAudioSession.shared.ensureActive()
-                LumenPlaybackEngine.shared.handleWillEnterForeground()
-            case .background:
-                LumenPlaybackEngine.shared.handleDidEnterBackground()
-            default:
-                break
-            }
         }
     }
 }

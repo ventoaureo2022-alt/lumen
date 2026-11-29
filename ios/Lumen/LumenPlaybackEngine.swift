@@ -91,6 +91,9 @@ final class LumenPlaybackClock: ObservableObject {
 final class LumenPlaybackEngine: ObservableObject {
     static let shared = LumenPlaybackEngine()
 
+    private static let autoQualityBadge = "Auto"
+    private static let foregroundGraceInterval: TimeInterval = 2.5
+
     // Core UI-facing reactive state (strictly decoupled from view lifecycle)
     @Published var mode: LumenPlayerMode = .hidden
     @Published var isPlaying: Bool = false
@@ -108,8 +111,12 @@ final class LumenPlaybackEngine: ObservableObject {
     @Published var currentChannelAvatar: String = ""
 
     @Published var selectedQuality: LumenQuality = .p720
-    @Published var activeQualityBadge: String = "720p"
+    @Published var activeQualityBadge: String = LumenPlaybackEngine.autoQualityBadge
     @Published var availableQualities: [LumenQuality] = LumenQuality.allCases
+
+    // Native playback notice for embed errors (nil = no notice) + blocked video for "Open in Safari"
+    @Published var playbackNotice: String? = nil
+    @Published var embedBlockedVideoId: String? = nil
 
     // Isolated high-frequency clock (only scrubber & mini progress bar observe this)
     let clock = LumenPlaybackClock()
@@ -139,6 +146,23 @@ final class LumenPlaybackEngine: ObservableObject {
     private var lastNowPlayingSync: Date = .distantPast
     private var lastHistoryRecordTime: Double = -10
 
+    // v5.1 lifecycle, resume chain, background grace & surface claim bookkeeping
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var isInBackground = false
+    private var foregroundGraceUntil: Date = .distantPast
+    private var resumeTargetSecond: Double = 0
+    private var isAutoResuming = false
+    private var resumeProbeDepth = 0
+    private var lastHardReloadAt: Date = .distantPast
+    private var bootRecoveryCount = 0
+    private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
+    private var surfaceClaimSeq: UInt64 = 0
+    private var surfaceClaimByOwner: [ObjectIdentifier: UInt64] = [:]
+    private var needsRepaintAfterAttach = false
+    private var blackFrameRecoveries = 0
+    private var lastPiPHotspotRect: CGRect?
+    private var lastPiPHotspotArmed = false
+
     // Delegate closures wired by LumenWebModel
     var onToast: ((String) -> Void)?
     var onWebPlayerVisibilityChange: ((Bool) -> Void)?
@@ -157,30 +181,276 @@ final class LumenPlaybackEngine: ObservableObject {
         LumenAudioSession.shared.configureIfNeeded()
         wireEmbedCallbacks()
         setupRemoteCommands()
+        installLifecycleObservers()
         startWatchdogTimer()
     }
 
     deinit {
+        // Remove the NotificationCenter observers first (no self capture in the removal itself).
+        lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
         watchdogTimer?.invalidate()
         sponsorTask?.cancel()
+        // Never touch UIApplication from a nonisolated deinit synchronously.
+        let pendingTask = backgroundTaskId
+        backgroundTaskId = .invalid
+        if pendingTask != .invalid {
+            DispatchQueue.main.async {
+                UIApplication.shared.endBackgroundTask(pendingTask)
+            }
+        }
     }
 
-    // MARK: - Immortal Surface Attachment (Zero Destruction on Mode Transitions!)
+    // MARK: - Immortal Surface Attachment (Owner Claims + Async Re-affirmation, Zero Destruction)
 
+    /// Claims ownership of the immortal surface from `makeUIView` / `updateUIView`.
     func attachSurface(to container: UIView) {
+        surfaceClaimSeq &+= 1
+        surfaceClaimByOwner[ObjectIdentifier(container)] = surfaceClaimSeq
+        pruneSurfaceClaims(keeping: container)
+        moveSurface(into: container)
+    }
+
+    /// Called when a host container lands in a UIWindow: the only safe moment to reparent.
+    func surfaceClaimDidMoveToWindow(_ container: UIView) {
+        guard container.window != nil else { return }
+        surfaceClaimSeq &+= 1
+        surfaceClaimByOwner[ObjectIdentifier(container)] = surfaceClaimSeq
+        pruneSurfaceClaims(keeping: container)
+        moveSurface(into: container)
+    }
+
+    /// Called when a host container leaves the UIWindow. The surface is deliberately NOT detached:
+    /// detaching it mid-fullscreen-transition is exactly what left a 0x0 WKWebView (black frame).
+    /// The next claim reparents it, and a stale container can never steal it back (claim sequence).
+    func releaseSurfaceClaim(_ container: UIView) {
+        guard surfaceClaimByOwner.removeValue(forKey: ObjectIdentifier(container)) != nil else { return }
+        LumenDiag.log("surface claim released win=\(container.window != nil)")
+    }
+
+    private func pruneSurfaceClaims(keeping container: UIView) {
+        guard surfaceClaimByOwner.count > 6 else { return }
+        let keep = ObjectIdentifier(container)
+        surfaceClaimByOwner = surfaceClaimByOwner.filter { $0.key == keep }
+    }
+
+    private func moveSurface(into container: UIView) {
         let surface = embedEngine.surfaceView
-        if surface.superview !== container {
+        let owner = ObjectIdentifier(container)
+        let claim = surfaceClaimByOwner[owner]
+        let didReparent = surface.superview !== container
+
+        if didReparent {
             surface.removeFromSuperview()
             surface.translatesAutoresizingMaskIntoConstraints = true
-            surface.frame = container.bounds
             surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             container.insertSubview(surface, at: 0)
-        } else if surface.frame != container.bounds && container.bounds.width > 1 {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            surface.frame = container.bounds
-            CATransaction.commit()
         }
+
+        applySurfaceFrame(surface, in: container)
+        container.setNeedsLayout()
+        container.layoutIfNeeded()
+
+        if didReparent && !needsRepaintAfterAttach {
+            needsRepaintAfterAttach = true
+            embedEngine.repaintAfterReparent()
+        }
+
+        LumenDiag.log("surface→host \(Int(surface.frame.width))x\(Int(surface.frame.height)) win=\(container.window != nil)")
+
+        // Re-affirm on the next runloop: a still-animating fullscreen transition (or a stale host
+        // asked for layout again) can otherwise win the race. Only the current claim may act.
+        DispatchQueue.main.async { [weak self, weak container] in
+            guard let self = self, let container = container else { return }
+            guard let claim = claim, self.surfaceClaimByOwner[owner] == claim else { return }
+            guard container.window != nil else { return }
+            let current = self.embedEngine.surfaceView
+            self.applySurfaceFrame(current, in: container)
+            container.setNeedsLayout()
+            container.layoutIfNeeded()
+            LumenDiag.log("surface re-affirmed \(Int(current.frame.width))x\(Int(current.frame.height))")
+        }
+    }
+
+    /// Never assigns a 0x0 (or 1x1) frame: falls back to the last valid surface bounds.
+    private func applySurfaceFrame(_ surface: UIView, in container: UIView) {
+        let target = container.bounds.width > 1 ? container.bounds : surface.bounds
+        guard target.width > 1, target.height > 1 else { return }
+        guard surface.superview !== container || surface.frame != target else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        surface.frame = target
+        CATransaction.commit()
+    }
+
+    // MARK: - App Lifecycle (NotificationCenter; no scenePhase in the engine layer)
+
+    private func installLifecycleObservers() {
+        guard lifecycleObservers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        lifecycleObservers.append(nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.handleWillResignActive()
+        })
+        lifecycleObservers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.handleDidEnterBackground()
+        })
+        lifecycleObservers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.handleWillEnterForeground()
+        })
+    }
+
+    /// Remembers the exact second the user was watching before iOS freezes the app.
+    func handleWillResignActive() {
+        snapshotPositionForBackground()
+        saveCurrentHistory(force: true)
+    }
+
+    private func snapshotPositionForBackground() {
+        let pos = max(clock.currentTime, lastConfirmedTime)
+        if pos.isFinite && pos > 0 { resumeTargetSecond = pos }
+    }
+
+    /// Enters background WITHOUT requesting PiP: WebKit rejects PiP without user activation, so the
+    /// only safe actions are snapshotting the position and keeping the audio session + grace task alive.
+    func handleDidEnterBackground() {
+        guard !isInBackground else { return }
+        isInBackground = true
+        isAutoResuming = false
+        resumeProbeDepth = 0
+        isCompactPiPAnchor = false
+        snapshotPositionForBackground()
+        saveCurrentHistory(force: true)
+        beginGracefulBackgroundTask()
+        guard isVisible, shouldBePlaying, currentVideoId != nil, !isPiPActive else { return }
+        LumenAudioSession.shared.ensureActive()
+        // Never request PiP from background (no user activation). Just keep the audio session alive.
+    }
+
+    func handleWillEnterForeground() {
+        isInBackground = false
+        endGracefulBackgroundTask()
+        LumenAudioSession.shared.ensureActive()
+        isCompactPiPAnchor = false
+        foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
+        lastProgressAt = Date()
+        bufferingSince = nil
+        recoveryAttempts = 0
+        if isPiPActive {
+            isRestoringFromPiP = true
+            return
+        }
+        guard shouldBePlaying, currentVideoId != nil, !isAutoResuming else { return }
+        isAutoResuming = true
+        resumeProbeDepth = 0
+        scheduleForegroundProbe()
+    }
+
+    /// Starts the non-destructive resume chain a beat after `willEnterForeground`.
+    private func scheduleForegroundProbe() {
+        resumeProbeDepth = 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.runForegroundProbe()
+        }
+    }
+
+    /// Asks the page to resume at the snapshotted second, never reloading while a page load is in
+    /// flight (re-arms the grace window and retries up to 8 times before one hard reload).
+    private func runForegroundProbe() {
+        guard isAutoResuming, !isInBackground, shouldBePlaying, currentVideoId != nil else {
+            isAutoResuming = false
+            return
+        }
+
+        if embedEngine.isPageLoadInFlight || !embedEngine.isReadyForCommands {
+            foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
+            if resumeProbeDepth < 8 {
+                resumeProbeDepth += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    self?.runForegroundProbe()
+                }
+            } else {
+                isAutoResuming = false
+                hardReloadCurrentVideo(after: 0.5)
+            }
+            return
+        }
+
+        let target = max(resumeTargetSecond, lastConfirmedTime)
+        embedEngine.recoverFromBuffering(at: target) { [weak self] outcome in
+            guard let self = self else { return }
+            LumenDiag.log("foreground probe → \(outcome)")
+            switch outcome {
+            case "already-playing", "resumed", "reloaded-seek":
+                self.isAutoResuming = false
+                self.resumeProbeDepth = 0
+                self.lastProgressAt = Date()
+                self.bufferingSince = nil
+                self.recoveryAttempts = 0
+                self.foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
+            default:
+                if self.resumeProbeDepth < 8 {
+                    self.resumeProbeDepth += 1
+                    self.foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                        self?.runForegroundProbe()
+                    }
+                } else {
+                    self.isAutoResuming = false
+                    self.hardReloadCurrentVideo(after: 0.5)
+                }
+            }
+        }
+    }
+
+    /// Single controlled host reload at the last confirmed second (8 s cooldown, foreground only).
+    private func hardReloadCurrentVideo(after delay: TimeInterval) {
+        guard let vid = currentVideoId else { return }
+        let now = Date()
+        guard !isInBackground, now.timeIntervalSince(lastHardReloadAt) >= 8.0 else {
+            LumenDiag.log("hardReload skipped (cooldown or background)")
+            return
+        }
+        lastHardReloadAt = now
+        isAutoResuming = false
+        resumeProbeDepth = 0
+        let target = max(resumeTargetSecond, lastConfirmedTime)
+        foregroundGraceUntil = now.addingTimeInterval(Self.foregroundGraceInterval)
+        lastProgressAt = now
+        bufferingSince = nil
+        recoveryAttempts = 0
+        LumenDiag.log("hardReload \(vid) @\(Int(target))s in \(String(format: "%.1f", delay))s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in
+            guard let self = self, !self.isInBackground, self.currentVideoId == vid else { return }
+            self.embedEngine.loadVideo(
+                videoId: vid,
+                startSeconds: target,
+                preferredQuality: self.selectedQuality,
+                playbackRate: self.playbackRate,
+                forceReloadHost: true
+            )
+        }
+    }
+
+    /// Requests a short grace window so the WebView can finish its in-flight buffer request
+    /// instead of being suspended mid-network. This never starts PiP.
+    private func beginGracefulBackgroundTask() {
+        guard backgroundTaskId == .invalid else { return }
+        let taskId = UIApplication.shared.beginBackgroundTask(withName: "LumenPlaybackGrace") { [weak self] in
+            self?.endGracefulBackgroundTask()
+        }
+        backgroundTaskId = taskId
+        if taskId == .invalid {
+            LumenDiag.log("background task unavailable")
+        } else {
+            LumenDiag.log("background task #\(taskId.rawValue) started")
+        }
+    }
+
+    private func endGracefulBackgroundTask() {
+        guard backgroundTaskId != .invalid else { return }
+        let taskId = backgroundTaskId
+        backgroundTaskId = .invalid
+        UIApplication.shared.endBackgroundTask(taskId)
+        LumenDiag.log("background task ended")
     }
 
     // MARK: - Open Video (Always Starts Cleanly at 720p Default / Local Resume Position)
@@ -194,7 +464,8 @@ final class LumenPlaybackEngine: ObservableObject {
         autoPiP: Bool? = nil,
         sponsorBlock: Bool? = nil,
         playbackRate: Double? = nil,
-        preferredQuality: LumenQuality? = nil
+        preferredQuality: LumenQuality? = nil,
+        force: Bool = false
     ) {
         let cleanId = LumenEmbedConfig.sanitizeVideoId(videoId)
         guard !cleanId.isEmpty else { return }
@@ -205,7 +476,7 @@ final class LumenPlaybackEngine: ObservableObject {
         if let preferredQuality = preferredQuality { self.selectedQuality = preferredQuality }
 
         // If already playing the exact same video, simply expand without interrupting playback!
-        if currentVideoId == cleanId && mode != .hidden {
+        if !force, currentVideoId == cleanId && mode != .hidden {
             if mode == .mini || mode == .pip {
                 restoreFromMini(syncDetailRoute: false)
             }
@@ -227,7 +498,7 @@ final class LumenPlaybackEngine: ObservableObject {
         currentChannelHandle = ""
         currentChannelAvatar = ""
 
-        activeQualityBadge = selectedQuality.shortBadge
+        activeQualityBadge = Self.autoQualityBadge
         availableQualities = LumenQuality.allCases
         isLoading = true
         isBuffering = true
@@ -242,6 +513,15 @@ final class LumenPlaybackEngine: ObservableObject {
         skippedSponsorStarts.removeAll()
         sponsorSegments.removeAll()
         nowPlayingArtwork = nil
+        playbackNotice = nil
+        embedBlockedVideoId = nil
+        bootRecoveryCount = 0
+        isAutoResuming = false
+        resumeProbeDepth = 0
+        resumeTargetSecond = resumeSec
+        blackFrameRecoveries = 0
+        needsRepaintAfterAttach = false
+        foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
 
         clock.currentTime = resumeSec
         clock.duration = 0
@@ -258,6 +538,7 @@ final class LumenPlaybackEngine: ObservableObject {
             preferredQuality: selectedQuality,
             playbackRate: self.playbackRate
         )
+        LumenDiag.log("open \(cleanId) @\(Int(resumeSec))s")
 
         if resumeSec >= 5.0 {
             onToast?("Reanudando en \(Self.formatCompactTime(resumeSec))")
@@ -338,12 +619,13 @@ final class LumenPlaybackEngine: ObservableObject {
 
     // MARK: - Real Quality Switching (1080p / 720p / 480p / 360p — Instant, Zero Freeze)
 
+    /// The picker only records the *requested* token; the badge reports verified reality until then.
     func selectQuality(_ quality: LumenQuality) {
         selectedQuality = quality
-        activeQualityBadge = quality.shortBadge
+        activeQualityBadge = Self.autoQualityBadge
         lastProgressAt = Date()
         embedEngine.setQuality(quality)
-        onToast?("Calidad: \(quality.shortBadge)")
+        onToast?("Calidad solicitada: \(quality.shortBadge)")
     }
 
     func updateConfig(
@@ -401,8 +683,10 @@ final class LumenPlaybackEngine: ObservableObject {
 
     func exitFullscreen() {
         guard mode == .fullscreen else { return }
+        LumenAppDelegate.applyOrientation(.portrait)   // ask for rotation BEFORE swapping layers
+        isAspectFill = false
+        embedEngine.setAspectFill(false)
         mode = .expanded
-        LumenAppDelegate.applyOrientation(.portrait)
         onWebPlayerVisibilityChange?(true)
     }
 
@@ -419,6 +703,16 @@ final class LumenPlaybackEngine: ObservableObject {
         isCompactPiPAnchor = false
         isRestoringFromPiP = false
         bufferingSince = nil
+        playbackNotice = nil
+        embedBlockedVideoId = nil
+        isInBackground = false
+        foregroundGraceUntil = .distantPast
+        isAutoResuming = false
+        resumeProbeDepth = 0
+        resumeTargetSecond = 0
+        bootRecoveryCount = 0
+        blackFrameRecoveries = 0
+        surfaceClaimByOwner.removeAll()
         embedEngine.stopAndClear()
         currentVideoId = nil
         mode = .hidden
@@ -430,64 +724,122 @@ final class LumenPlaybackEngine: ObservableObject {
         onPlaybackStateChanged?(false)
     }
 
-    // MARK: - Compact Picture-in-Picture & Instant 'X' Close Audio Cutoff
+    // MARK: - Embed Failure Recovery (Native Notice + Safari Handoff)
 
+    /// Public hand-off URL for videos YouTube refuses to embed.
+    var safariURL: URL? {
+        guard let id = embedBlockedVideoId ?? currentVideoId else { return nil }
+        return URL(string: "https://www.youtube.com/watch?v=\(id)")
+    }
+
+    /// Terminal playback failure: silence the page, surface a native notice and persist the position.
+    private func failPlayback(_ reason: String) {
+        shouldBePlaying = false
+        isPlaying = false
+        isLoading = false
+        isBuffering = false
+        bufferingSince = nil
+        playbackNotice = reason
+        embedBlockedVideoId = currentVideoId
+        LumenDiag.log("failPlayback \(reason)")
+        embedEngine.pauseImmediate()
+        saveCurrentHistory(force: true)
+        updateNowPlaying(forcePaused: true)
+        onPlaybackStateChanged?(false)
+    }
+
+    func retryBlockedVideo() {
+        guard let id = currentVideoId else { return }
+        let pos = max(clock.currentTime, 0)
+        openVideo(
+            videoId: id,
+            title: currentTitle,
+            author: currentAuthor,
+            channelId: currentChannelId,
+            startAt: pos,
+            force: true
+        )
+    }
+
+    // MARK: - Compact Picture-in-Picture (In-Page Gesture Hotspot) & Instant 'X' Close Audio Cutoff
+
+    /// Arms the invisible in-page PiP hotspot (34-40 pt square in player coordinates).
+    /// WebKit only honours PiP from a gesture inside the page (real user activation), never from JS calls.
+    func armPiPHotspot(_ rect: CGRect?, armed: Bool) {
+        guard isVisible, currentVideoId != nil, let rect = rect, rect.width > 8 else {
+            lastPiPHotspotRect = nil
+            lastPiPHotspotArmed = false
+            embedEngine.setPiPArmed(false)
+            embedEngine.removePiPHotspot()
+            return
+        }
+        lastPiPHotspotRect = rect
+        lastPiPHotspotArmed = armed
+        embedEngine.setPiPArmed(armed)
+        if armed { embedEngine.installPiPHotspot(rect) }
+    }
+
+    /// Native fallback attempt (carries no user activation, so it is only best effort and is verified below).
     func startCompactPiP() {
         guard isVisible, currentVideoId != nil else { return }
         LumenAudioSession.shared.ensureActive()
         isRestoringFromPiP = false
+        isCompactPiPAnchor = false          // never shrink: it leaked 160x90 layouts
+        embedEngine.enterPictureInPicture() // best effort; verified below
+        verifyPiPEntry(attempt: 0)
+        embedEngine.piPDiagnostics { diag in
+            LumenDiag.log("pip diag \(diag)")
+        }
+    }
 
-        // Step 1: Shrink source surface container to compact 160x90pt anchor so iOS opens minimal PiP size
-        // even with Display Zoom active on iPhone 18 Pro Max!
-        isCompactPiPAnchor = true
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+    /// Verifies the real `webkitPresentationMode` instead of trusting the JS call result.
+    private func verifyPiPEntry(attempt: Int) {
+        embedEngine.readPresentationMode(after: 0.35) { [weak self] mode in
             guard let self = self else { return }
-            self.embedEngine.enterPictureInPicture()
+            if mode == "picture-in-picture" {
+                self.isPiPActive = true
+                self.isRestoringFromPiP = false
+                if self.mode != .fullscreen { self.mode = .pip }
+                LumenDiag.log("PiP entered mode=\(mode ?? "-")")
+                return
+            }
+            if attempt < 2 {
+                self.verifyPiPEntry(attempt: attempt + 1)
+                return
+            }
+            self.failPiPEntry()
         }
     }
 
-    func handleWillEnterForeground() {
-        LumenAudioSession.shared.ensureActive()
-        if isPiPActive {
-            // App was brought back to foreground while PiP is active -> user is restoring!
-            isRestoringFromPiP = true
-        }
+    private func failPiPEntry() {
+        guard !isPiPActive else { return }
         isCompactPiPAnchor = false
-        if shouldBePlaying && !isPiPActive {
-            lastProgressAt = Date()
-            embedEngine.playVideo()
-        }
+        isRestoringFromPiP = false
+        LumenDiag.log("PiP rejected (no presentation mode change)")
+        onToast?("PiP nativo no disponible · usa el mini reproductor")
     }
 
-    func handleDidEnterBackground() {
-        saveCurrentHistory(force: true)
-        guard isVisible, shouldBePlaying else { return }
-        LumenAudioSession.shared.ensureActive()
-
-        if autoPiPEnabled && !isPiPActive {
-            // Anchor compact 160x90 geometry and request compact PiP while keeping background audio session active
-            isRestoringFromPiP = false
-            isCompactPiPAnchor = true
-            embedEngine.enterPictureInPicture()
-        }
-    }
-
-    /// Explicit handler for PiP exit — guarantees instant silence if closed with 'X' (`isRestoring == false`).
-    func handlePiPExited(isRestoring: Bool) {
+    /// Explicit handler for PiP exit. `isRestoring` means the user brought the app back; otherwise the
+    /// system tore the PiP window down and audio must keep playing. Only the 'X' close stops playback.
+    func handlePiPExited(isRestoring: Bool, videoPaused: Bool = false) {
         isPiPActive = false
         isCompactPiPAnchor = false
         isRestoringFromPiP = false
 
         if isRestoring {
+            mode = .expanded
+            onWebPlayerVisibilityChange?(true)
             if let vid = currentVideoId {
-                mode = .expanded
-                onWebPlayerVisibilityChange?(true)
                 onRequestVideoDetailRoute?(vid)
-                if shouldBePlaying {
-                    embedEngine.playVideo()
-                }
             }
+            if shouldBePlaying, !isPlaying, embedEngine.isReadyForCommands, !isInBackground {
+                embedEngine.playVideo()
+            }
+            LumenDiag.log("PiP exited restoring")
+        } else if !videoPaused {
+            // System teardown of the PiP window: keep audio and playback state untouched.
+            mode = .expanded
+            LumenDiag.log("PiP exited by system (video still playing)")
         } else {
             // User tapped 'X' on PiP window -> IMMEDIATELY silence audio so nothing keeps playing in background!
             shouldBePlaying = false
@@ -502,6 +854,7 @@ final class LumenPlaybackEngine: ObservableObject {
             if mode == .pip {
                 mode = .expanded
             }
+            LumenDiag.log("PiP closed by user (X)")
         }
     }
 
@@ -512,6 +865,11 @@ final class LumenPlaybackEngine: ObservableObject {
             guard let self = self else { return }
             self.isLoading = false
             self.lastProgressAt = Date()
+            // A page (re)load wipes the in-page DOM hotspot: re-install it so the PiP button keeps working.
+            if let rect = self.lastPiPHotspotRect {
+                self.embedEngine.setPiPArmed(self.lastPiPHotspotArmed)
+                self.embedEngine.installPiPHotspot(rect)
+            }
         }
 
         embedEngine.onStateChanged = { [weak self] state, _ in
@@ -561,6 +919,7 @@ final class LumenPlaybackEngine: ObservableObject {
             guard self.currentVideoId == nil || vid.isEmpty || vid == self.currentVideoId else { return }
 
             self.embedState = state
+            self.needsRepaintAfterAttach = false
             if duration.isFinite && duration > 0 {
                 self.clock.duration = duration
             }
@@ -610,8 +969,8 @@ final class LumenPlaybackEngine: ObservableObject {
             }
         }
 
-        embedEngine.onQualityChanged = { [weak self] token, availTokens, height in
-            self?.applyReportedQuality(token: token, availableTokens: availTokens, videoHeight: height)
+        embedEngine.onQualityReport = { [weak self] report in
+            self?.applyQualityReport(report)
         }
 
         embedEngine.onPiPStateChanged = { [weak self] pipMode, videoPaused in
@@ -623,33 +982,66 @@ final class LumenPlaybackEngine: ObservableObject {
                     self.mode = .pip
                 }
             } else if self.isPiPActive {
-                // Determine whether user tapped Restore (app became active & video not paused by X) or X-close
-                let appIsActive = (UIApplication.shared.applicationState == .active)
-                let restoring = self.isRestoringFromPiP || (appIsActive && !videoPaused)
-                self.handlePiPExited(isRestoring: restoring)
+                // System teardown (video not paused) and app restore both mean "keep playing";
+                // only the user 'X' close reports a paused video.
+                let restoring = self.isRestoringFromPiP || !videoPaused
+                self.handlePiPExited(isRestoring: restoring, videoPaused: videoPaused)
             }
         }
 
         embedEngine.onError = { [weak self] code, vid in
-            guard let self = self, self.currentVideoId == vid else { return }
+            guard let self = self else { return }
+            guard vid.isEmpty || self.currentVideoId == vid else { return }
+            let id = vid.isEmpty ? (self.currentVideoId ?? "") : vid
+            guard !id.isEmpty else { return }
+            LumenDiag.log("embed error \(code) for \(id)")
             if code == 101 || code == 150 {
-                // Uploader disabled third-party embed -> seamless video-only fallback inside isolated WebView
-                self.embedEngine.loadEmbedRestrictedFallback(videoId: vid, startSeconds: self.lastConfirmedTime)
-                self.onToast?("Modo compatible activado")
-            } else if code == 153 || code == 5 {
-                // Recover cleanly by re-bootstrapping host HTML at exact timestamp
+                self.embedEngine.loadEmbedRestrictedFallback(videoId: id, startSeconds: self.lastConfirmedTime)
+            } else if code == 5, self.bootRecoveryCount < 1 {
+                self.bootRecoveryCount += 1
+                self.foregroundGraceUntil = Date().addingTimeInterval(6.0)
                 self.embedEngine.loadVideo(
-                    videoId: vid,
-                    startSeconds: self.lastConfirmedTime,
+                    videoId: id,
+                    startSeconds: max(self.lastConfirmedTime, 0),
                     preferredQuality: self.selectedQuality,
                     playbackRate: self.playbackRate,
                     forceReloadHost: true
                 )
             } else {
-                self.isLoading = false
-                self.isBuffering = false
-                self.onToast?("No se pudo reproducir el vídeo (código \(code))")
+                self.failPlayback("No se pudo reproducir el vídeo (código \(code))")
             }
+        }
+
+        embedEngine.onEmbedBlocked = { [weak self] blockedId, reason in
+            guard let self = self else { return }
+            guard self.currentVideoId == blockedId else { return }
+            self.failPlayback(reason)
+        }
+
+        embedEngine.onWebContentTerminated = { [weak self] in
+            self?.hardReloadCurrentVideo(after: 0.4)
+        }
+
+        embedEngine.onBlackFrame = { [weak self] msg in
+            guard let self = self else { return }
+            LumenDiag.log("blackFrame \(msg)")
+            guard self.blackFrameRecoveries < 2, !self.isInBackground else { return }
+            self.blackFrameRecoveries += 1
+            self.embedEngine.repaintAfterReparent()
+            let target = max(self.clock.currentTime, self.lastConfirmedTime)
+            self.embedEngine.recoverFromBuffering(at: target) { outcome in
+                LumenDiag.log("blackFrame recover → \(outcome)")
+            }
+        }
+
+        embedEngine.onPiPFailed = { [weak self] reason in
+            guard let self = self else { return }
+            LumenDiag.log("pip failed reason=\(reason)")
+            self.failPiPEntry()
+        }
+
+        embedEngine.onDebugLog = { msg in
+            LumenDiag.log("embed \(msg)")
         }
     }
 
@@ -677,6 +1069,25 @@ final class LumenPlaybackEngine: ObservableObject {
         }
     }
 
+    /// Applies the *verified* quality report: the real video height wins over the requested token,
+    /// and "Auto" is shown whenever neither the height nor the reported token can be mapped.
+    private func applyQualityReport(_ report: LumenQualityReport) {
+        if report.videoHeight > 0, let mapped = LumenQuality.fromVideoHeight(report.videoHeight) {
+            if activeQualityBadge != mapped.shortBadge { activeQualityBadge = mapped.shortBadge }
+        } else if let mapped = LumenQuality.fromYTToken(report.reportedToken) {
+            if activeQualityBadge != mapped.shortBadge { activeQualityBadge = mapped.shortBadge }
+        } else if activeQualityBadge != Self.autoQualityBadge {
+            activeQualityBadge = Self.autoQualityBadge
+        }
+
+        // Availability list only: the shared mapper stays the single source of truth for badges.
+        applyReportedQuality(token: "", availableTokens: report.availableTokens, videoHeight: 0)
+
+        if !report.isHonoured && !report.requestedToken.isEmpty {
+            LumenDiag.log("quality not honoured req=\(report.requestedToken) real=\(report.reportedToken) h=\(report.videoHeight) kind=\(report.streamKind)")
+        }
+    }
+
     // MARK: - 2.5-Second Buffering / Stall Watchdog
 
     private func startWatchdogTimer() {
@@ -694,18 +1105,34 @@ final class LumenPlaybackEngine: ObservableObject {
             embedState: embedState,
             lastProgressAt: lastProgressAt,
             bufferingSince: bufferingSince,
+            isInBackground: isInBackground,
+            foregroundGraceUntil: foregroundGraceUntil,
+            isPlayerReady: embedEngine.isReadyForCommands && !isAutoResuming,
             now: now
         ) else { return }
 
         recoveryAttempts += 1
         bufferingSince = now
         lastProgressAt = now
+        LumenDiag.log("watchdog #\(recoveryAttempts) state=\(embedState.rawValue)")
 
         if recoveryAttempts <= 2 {
-            // Instant non-destructive recovery: seekTo(lastCurrentTime, true) + playVideo()
-            embedEngine.recoverFromBuffering(at: lastConfirmedTime)
+            // Instant non-destructive recovery: never rewinds a video that is already advancing
+            embedEngine.recoverFromBuffering(at: lastConfirmedTime) { [weak self] outcome in
+                guard let self = self else { return }
+                LumenDiag.log("watchdog recover → \(outcome)")
+                if outcome == "already-playing" {
+                    self.recoveryAttempts = 0
+                    self.bufferingSince = nil
+                } else if outcome == "unreachable" || outcome == "no-bridge" {
+                    self.recoveryAttempts = 0
+                    self.foregroundGraceUntil = Date().addingTimeInterval(6.0)
+                    self.hardReloadCurrentVideo(after: 0.5)
+                }
+            }
         } else if recoveryAttempts == 3 {
             // Soft reload at exact saved second without tearing down views
+            foregroundGraceUntil = now.addingTimeInterval(5.0)
             embedEngine.loadVideo(
                 videoId: vid,
                 startSeconds: lastConfirmedTime,
@@ -725,7 +1152,7 @@ final class LumenPlaybackEngine: ObservableObject {
             title: currentTitle,
             channelName: currentAuthor,
             channelId: currentChannelId,
-            position: clock.currentTime,
+            position: max(clock.currentTime, lastConfirmedTime),
             duration: clock.duration,
             forcePersist: force
         )
@@ -832,6 +1259,7 @@ final class LumenPlaybackEngine: ObservableObject {
             info[MPMediaItemPropertyArtwork] = artwork
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = forcePaused ? .paused : .playing
     }
 
     private static func formatCompactTime(_ seconds: Double) -> String {

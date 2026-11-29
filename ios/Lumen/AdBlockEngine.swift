@@ -12,7 +12,6 @@ enum AdBlockEngine {
       { "trigger": { "url-filter": ".*googletagmanager\\\\.com.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube\\\\.com/pagead/.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube\\\\.com/api/stats/ads.*" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": ".*youtube\\\\.com/api/stats/atr.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube\\\\.com/get_midroll_.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube\\\\.com/pcs/activeview.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube\\\\.com/youtubei/v1/log_event.*" }, "action": { "type": "block" } },

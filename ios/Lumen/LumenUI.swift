@@ -11,24 +11,40 @@ struct LumenVideoHostView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> HostContainerView {
         let container = HostContainerView(frame: .zero)
+        container.engine = engine
         engine.attachSurface(to: container)
         return container
     }
 
     func updateUIView(_ uiView: HostContainerView, context: Context) {
+        uiView.engine = engine
         engine.attachSurface(to: uiView)
     }
 
     final class HostContainerView: UIView {
+        // Weak: the engine outlives every host and owns the immortal surface.
+        weak var engine: LumenPlaybackEngine?
+
         override init(frame: CGRect) {
             super.init(frame: frame)
             backgroundColor = .black
             clipsToBounds = true
-            isUserInteractionEnabled = false
+            // Must stay interactive so the tap over the PiP button reaches the WKWebView below.
+            isUserInteractionEnabled = true
         }
 
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard let engine = engine else { return }
+            if window != nil {
+                engine.surfaceClaimDidMoveToWindow(self)
+            } else {
+                engine.releaseSurfaceClaim(self)
+            }
         }
 
         override func layoutSubviews() {
@@ -47,6 +63,7 @@ struct LumenVideoHostView: UIViewRepresentable {
 
 struct LumenGestureOverlay: UIViewRepresentable {
     var isPanEnabled: Bool
+    var passthroughRect: CGRect = .null
     var reserveBottomHeight: CGFloat
     var onSingleTap: () -> Void
     var onDoubleTapLeft: () -> Void
@@ -58,10 +75,11 @@ struct LumenGestureOverlay: UIViewRepresentable {
         Coordinator(parent: self)
     }
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView(frame: .zero)
+    func makeUIView(context: Context) -> LumenPassthroughView {
+        let view = LumenPassthroughView(frame: .zero)
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = true
+        view.passthroughRect = passthroughRect
 
         let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
@@ -92,13 +110,29 @@ struct LumenGestureOverlay: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
+    func updateUIView(_ uiView: LumenPassthroughView, context: Context) {
         context.coordinator.parent = self
+        if uiView.passthroughRect != passthroughRect {
+            uiView.passthroughRect = passthroughRect
+        }
         if context.coordinator.panRecognizer?.isEnabled != isPanEnabled {
             context.coordinator.panRecognizer?.isEnabled = isPanEnabled
         }
         if context.coordinator.edgeRecognizer?.isEnabled != isPanEnabled {
             context.coordinator.edgeRecognizer?.isEnabled = isPanEnabled
+        }
+    }
+
+    /// Hit-test-transparent surface: the hole over the PiP button is skipped so the touch
+    /// lands on the WKWebView underneath (WebKit needs that in-page user activation for PiP).
+    final class LumenPassthroughView: UIView {
+        var passthroughRect: CGRect = .null
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            if !passthroughRect.isNull && passthroughRect.contains(point) {
+                return false
+            }
+            return super.point(inside: point, with: event)
         }
     }
 
@@ -329,7 +363,12 @@ private struct LumenBottomControlsBar: View {
 
             // Bottom-Right Quality Selector Pill (100% inside safe touch area, away from Control Center & Dynamic Island!)
             Menu {
-                Section("Calidad real") {
+                // Honest header: the pill shows the VERIFIED resolution, not the requested token.
+                Section("Calidad solicitada · real: \(activeQualityBadge)") {
+                    if activeQualityBadge == "Auto" {
+                        Text("iOS decide el bitrate. La píldora muestra la resolución real.")
+                            .font(.caption2)
+                    }
                     ForEach(availableQualities) { quality in
                         Button {
                             onSelectQuality(quality)
@@ -432,6 +471,31 @@ struct LumenPlayerView: View {
     private let coralStart = Color(red: 1.0, green: 0.37, blue: 0.23)
     private let coralEnd = Color(red: 1.0, green: 0.16, blue: 0.41)
 
+    // MARK: - Shared HUD geometry (single source of truth for HUD + PiP hotspot)
+
+    private var hudSidePad: CGFloat {
+        engine.isFullscreen
+            ? max(max(fullscreenSafeInsets.leading, fullscreenSafeInsets.trailing) + 12, 48)
+            : (isCompactWidth ? 12 : 14)
+    }
+
+    private var hudTopPad: CGFloat {
+        engine.isFullscreen ? max(fullscreenSafeInsets.top + 8, 22) : 10
+    }
+
+    private let pipButtonSide: CGFloat = 34
+
+    /// PiP hotspot rect in player/surface coordinates, anchored on the HUD PiP button.
+    private func hudPiPRect(for size: CGSize) -> CGRect {
+        let width: CGFloat = engine.isMini ? max(260, size.width - (isCompactWidth ? 24 : 32)) : size.width
+        return CGRect(
+            x: max(0, width - hudSidePad - pipButtonSide),
+            y: max(0, hudTopPad),
+            width: pipButtonSide,
+            height: pipButtonSide
+        )
+    }
+
     var body: some View {
         let isFullscreen = engine.isFullscreen
         let isMini = engine.isMini
@@ -444,6 +508,13 @@ struct LumenPlayerView: View {
 
         let surfaceW: CGFloat = engine.isCompactPiPAnchor ? LumenEmbedConfig.compactPiPSize.width : (isMini ? 72 : playerW)
         let surfaceH: CGFloat = engine.isCompactPiPAnchor ? LumenEmbedConfig.compactPiPSize.height : (isMini ? 40 : playerH)
+
+        // The PiP hotspot must sit EXACTLY under the HUD PiP button (same pads, same size).
+        // The surface fills the player, so player points == surfaceView points.
+        let pipRect = hudPiPRect(for: containerSize)
+        let pipHotspotRect: CGRect = (isExpandedSurface && controlsVisible)
+            ? pipRect.insetBy(dx: -4, dy: -4)
+            : .null
 
         let dragMagnitude = max(max(0, dragY), max(0, dragX))
         let interactiveScale: CGFloat = {
@@ -469,12 +540,15 @@ struct LumenPlayerView: View {
             .clipShape(RoundedRectangle(cornerRadius: isMini ? 10 : 0, style: .continuous))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isMini ? .leading : .center)
             .padding(.leading, isMini ? 10 : 0)
-            .allowsHitTesting(false)
+            // Interactive ONLY on the expanded surface: the passthrough hole must reach the
+            // WKWebView, while the mini player keeps its own buttons on top.
+            .allowsHitTesting(isExpandedSurface)
 
             if isExpandedSurface {
                 // Layer 2: Fixed-Window 120Hz Interactive Gestures
                 LumenGestureOverlay(
                     isPanEnabled: !isScrubbing,
+                    passthroughRect: pipHotspotRect,
                     reserveBottomHeight: isFullscreen ? 68 : 54,
                     onSingleTap: { toggleControls() },
                     onDoubleTapLeft: {
@@ -534,6 +608,47 @@ struct LumenPlayerView: View {
             } else if isMini {
                 miniPlayerOverlay(width: miniWidth, height: miniHeight)
             }
+
+            // Layer 6: Native Playback Notice (embed 101/150/LOGIN_REQUIRED, etc.)
+            if isExpandedSurface, let notice = engine.playbackNotice {
+                VStack(spacing: 10) {
+                    Text(notice)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.92))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    HStack(spacing: 10) {
+                        Button("Reintentar") {
+                            haptic(.light)
+                            engine.retryBlockedVideo()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(coralStart)
+
+                        Button("Abrir en Safari") {
+                            haptic(.light)
+                            if let url = engine.safariURL {
+                                UIApplication.shared.open(url)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                    }
+                    .font(.system(size: 12.5, weight: .semibold))
+                }
+                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 0.9)
+                )
+                .padding(.horizontal, 24)
+                .zIndex(60)
+            }
         }
         .frame(width: playerW, height: playerH)
         .background(isMini ? Color.clear : Color.black)
@@ -542,13 +657,28 @@ struct LumenPlayerView: View {
         .offset(x: isExpandedSurface ? dragX * 0.45 : 0, y: isMini ? miniDragY : dragY * 0.65)
         .padding(.bottom, isMini ? dockTotalBottomOffset : 0)
         .shadow(color: .black.opacity(isMini ? 0.55 : 0.25), radius: isMini ? 18 : 10, y: isMini ? 8 : 4)
-        .onAppear { scheduleHideControls() }
-        .onChange(of: engine.mode) { _ in
+        .onAppear {
+            engine.armPiPHotspot(isExpandedSurface ? pipRect : nil, armed: controlsVisible)
+            scheduleHideControls()
+        }
+        .onChange(of: engine.mode) { mode in
             dragX = 0
             dragY = 0
             miniDragY = 0
             controlsVisible = true
             scheduleHideControls()
+            let isExpandedNow = (mode == .expanded || mode == .fullscreen)
+            engine.armPiPHotspot(isExpandedNow ? hudPiPRect(for: containerSize) : nil, armed: true)
+        }
+        .onChange(of: controlsVisible) { visible in
+            engine.armPiPHotspot(engine.showsExpandedSurface ? hudPiPRect(for: containerSize) : nil, armed: visible)
+        }
+        .onChange(of: containerSize) { newSize in
+            // Fullscreen rotation changes the player size: re-anchor the in-page hotspot.
+            // Only the full-bleed layer (inline height == container height) owns that surface;
+            // the portrait layer is still mounted behind it and must not re-arm.
+            guard engine.isFullscreen, abs(newSize.height - inlineHeight) < 1 else { return }
+            engine.armPiPHotspot(hudPiPRect(for: newSize), armed: controlsVisible)
         }
         .onChange(of: engine.isPlaying) { playing in
             if playing { scheduleHideControls() }
@@ -559,10 +689,6 @@ struct LumenPlayerView: View {
 
     @ViewBuilder
     private func expandedHUD(isFullscreen: Bool) -> some View {
-        let sidePad: CGFloat = isFullscreen
-            ? max(max(fullscreenSafeInsets.leading, fullscreenSafeInsets.trailing) + 12, 48)
-            : (isCompactWidth ? 12 : 14)
-        let topPad: CGFloat = isFullscreen ? max(fullscreenSafeInsets.top + 8, 22) : 10
         let bottomPad: CGFloat = isFullscreen ? max(fullscreenSafeInsets.bottom + 8, 20) : 10
         let isSub = localStore.isSubscribed(channelId: engine.currentChannelId, channelName: engine.currentAuthor)
 
@@ -666,21 +792,19 @@ struct LumenPlayerView: View {
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
 
-                    Button {
-                        haptic(.light)
-                        engine.startCompactPiP()
-                    } label: {
-                        Image(systemName: "pip.enter")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.white)
-                            .frame(width: 34, height: 34)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-                    }
-                    .accessibilityLabel("Picture in Picture compacto")
+                    // DECORATIVE ONLY: the real PiP tap is the in-page DOM hotspot armed
+                    // exactly under this glyph (WebKit needs user activation from inside the page).
+                    Image(systemName: "pip.enter")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: pipButtonSide, height: pipButtonSide)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                        .allowsHitTesting(false)
+                        .accessibilityLabel("Picture in Picture")
                 }
-                .padding(.top, topPad)
-                .padding(.horizontal, sidePad)
+                .padding(.top, hudTopPad)
+                .padding(.horizontal, hudSidePad)
 
                 Spacer(minLength: 0)
 
@@ -758,11 +882,13 @@ struct LumenPlayerView: View {
                         engine.seek(to: sec)
                     },
                     onSelectQuality: { q in
+                        cancelHideControls()
                         haptic(.light)
                         model.preferredQuality = q
                         scheduleHideControls()
                     },
                     onOpenSettings: {
+                        cancelHideControls()
                         haptic(.light)
                         if isFullscreen { engine.exitFullscreen() }
                         model.showSettingsSheet = true
@@ -774,7 +900,7 @@ struct LumenPlayerView: View {
                     onEditingStarted: { cancelHideControls() },
                     onEditingEnded: { scheduleHideControls() }
                 )
-                .padding(.horizontal, sidePad)
+                .padding(.horizontal, hudSidePad)
                 .padding(.bottom, bottomPad)
             }
         }
@@ -948,6 +1074,7 @@ struct LumenPlayerView: View {
     private func scheduleHideControls() {
         cancelHideControls()
         guard engine.isPlaying && !isScrubbing else { return }
+        let delay: TimeInterval = engine.isFullscreen ? 8.0 : 3.2
         let work = DispatchWorkItem {
             if !isScrubbing && engine.isPlaying {
                 withAnimation(.easeInOut(duration: 0.22)) {
@@ -956,7 +1083,7 @@ struct LumenPlayerView: View {
             }
         }
         hideControlsWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func showSeekRipple(_ text: String) {

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import os
 
 // MARK: - Lumen Quality Model (Mapped 1:1 to Official YouTube IFrame API Tokens)
 
@@ -64,6 +65,16 @@ enum LumenQuality: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// Verified quality report coming from the embed. Never the requested token.
+struct LumenQualityReport {
+    var requestedToken: String
+    var reportedToken: String
+    var availableTokens: [String]
+    var videoHeight: Int
+    var streamKind: String
+    var isHonoured: Bool
+}
+
 // MARK: - Unified Player State Machine
 
 enum LumenPlayerMode: String, Equatable {
@@ -91,6 +102,8 @@ enum LumenEmbedConfig {
     static let embedHost = "https://www.youtube-nocookie.com"
     static let embedReferer = "https://lumen-video.onrender.com/"
     static let compactPiPSize = CGSize(width: 160, height: 90)
+    /// Compact PiP anchor is intentionally NOT used anymore (it leaked 160x90 layouts).
+    static let pipHotspotSide: CGFloat = 40
     static let watchdogBufferingThreshold: TimeInterval = 2.5
 
     static func sanitizeVideoId(_ raw: String) -> String {
@@ -158,6 +171,9 @@ enum LumenEmbedConfig {
 
         return """
         (function() {
+          var host = (location.hostname || '').toLowerCase();
+          if (host.indexOf('consent.') === 0) return;
+          if (host === 'accounts.google.com' || host === 'accounts.youtube.com') return;
           if (window.__lumenEmbedBridgeInstalled) return;
           window.__lumenEmbedBridgeInstalled = true;
 
@@ -169,7 +185,6 @@ enum LumenEmbedConfig {
           let playerBound = false;
           let boundVideo = null;
           let qualityNudgeTimer = null;
-          let lastReportedQuality = '';
           let lastDiag = '';
 
           function post(payload) {
@@ -324,62 +339,111 @@ enum LumenEmbedConfig {
             return document.querySelector('video.html5-main-video') || document.querySelector('video');
           }
 
-          function emitQualitySnapshot() {
+          function normalizeQualityToken(q) {
+            const t = (q || '').toString().toLowerCase();
+            if (!t || t === 'unknown' || t === 'auto' || t === 'default') return '';
+            return t;
+          }
+
+          function qualityTokenFromHeight(h) {
+            const height = Number(h) || 0;
+            if (height >= 2000) return 'hd2160';
+            if (height >= 1400) return 'hd1440';
+            if (height >= 1000) return 'hd1080';
+            if (height >= 700) return 'hd720';
+            if (height >= 440) return 'large';
+            if (height >= 320) return 'medium';
+            if (height >= 200) return 'small';
+            if (height > 0) return 'tiny';
+            return '';
+          }
+
+          function detectStreamKind(v) {
+            try {
+              const src = (v && v.currentSrc) ? String(v.currentSrc) : '';
+              if (!src) return 'unknown';
+              if (src.indexOf('.m3u8') >= 0) return 'hls';
+              if (src.indexOf('blob:') === 0) return 'mse';
+              if (src.indexOf('videoplayback') >= 0) return 'progressive';
+              return 'other';
+            } catch (e) { return 'unknown'; }
+          }
+
+          // Real observed quality only: NEVER falls back to the requested token.
+          function readObservedQuality() {
             const mp = getPlayer();
             const v = getMainVideo();
+            const height = v ? (Number(v.videoHeight) || 0) : 0;
+            let token = '';
+            try {
+              if (mp && typeof mp.getPlaybackQuality === 'function') {
+                token = normalizeQualityToken(mp.getPlaybackQuality());
+              }
+            } catch (e) { token = ''; }
+            if (!token && height > 0) token = qualityTokenFromHeight(height);
+            return {
+              token: token,
+              height: height,
+              streamKind: detectStreamKind(v),
+              requested: desiredQualityToken,
+              honoured: Boolean(token && token === desiredQualityToken)
+            };
+          }
+
+          function emitQualitySnapshot() {
+            const mp = getPlayer();
             if (!mp) return;
             try {
-              const q = typeof mp.getPlaybackQuality === 'function' ? (mp.getPlaybackQuality() || '') : '';
+              const obs = readObservedQuality();
               const avail = typeof mp.getAvailableQualityLevels === 'function' ? (mp.getAvailableQualityLevels() || []) : [];
-              if (q && q !== 'unknown') lastReportedQuality = q;
               post({
                 type: 'qualityChange',
-                quality: (q && q !== 'unknown') ? q : (lastReportedQuality || desiredQualityToken),
+                quality: obs.token,
+                requestedQuality: obs.requested,
                 availableQualities: avail,
-                videoHeight: v ? (v.videoHeight || 0) : 0
+                videoHeight: obs.height,
+                streamKind: obs.streamKind,
+                honoured: obs.honoured
               });
             } catch (e) {}
           }
 
           function applyQualityInternal(token, height, allowNudge) {
-            desiredQualityToken = token || 'hd720';
-            desiredQualityHeight = height || 720;
+            desiredQualityToken = normalizeQualityToken(token) || 'hd720';
+            desiredQualityHeight = Number(height) || 720;
             persistQualityPref(desiredQualityHeight);
 
             const mp = getPlayer();
-            if (!mp) return;
-            try {
-              if (typeof mp.setPlaybackQualityRange === 'function') {
-                mp.setPlaybackQualityRange(desiredQualityToken, desiredQualityToken);
-              }
-              if (typeof mp.setPlaybackQuality === 'function') {
-                mp.setPlaybackQuality(desiredQualityToken);
-              }
-            } catch (e) {}
+            if (mp) {
+              try {
+                if (typeof mp.setPlaybackQualityRange === 'function') {
+                  mp.setPlaybackQualityRange(desiredQualityToken, desiredQualityToken);
+                }
+                if (typeof mp.setPlaybackQuality === 'function') {
+                  mp.setPlaybackQuality(desiredQualityToken);
+                }
+              } catch (e) {}
+            }
 
             if (qualityNudgeTimer) {
               clearTimeout(qualityNudgeTimer);
               qualityNudgeTimer = null;
             }
 
+            // Only re-read the REAL quality later. Never seek here: the old seek nudge broke HLS continuity.
             if (allowNudge) {
               qualityNudgeTimer = setTimeout(function() {
-                const p = getPlayer();
-                if (!p) return;
-                try {
-                  const st = typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
-                  const curQ = typeof p.getPlaybackQuality === 'function' ? p.getPlaybackQuality() : '';
-                  const curT = typeof p.getCurrentTime === 'function' ? p.getCurrentTime() : 0;
-                  if (curQ && curQ !== desiredQualityToken && (st === 1 || st === 3)) {
-                    if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange(desiredQualityToken, desiredQualityToken);
-                    if (typeof p.setPlaybackQuality === 'function') p.setPlaybackQuality(desiredQualityToken);
-                    if (typeof p.seekTo === 'function' && isFinite(curT)) p.seekTo(curT, true);
-                  }
-                  emitQualitySnapshot();
-                } catch (e) {}
-              }, 300);
+                qualityNudgeTimer = null;
+                emitQualitySnapshot();
+              }, 900);
             }
           }
+
+          window.__lumenQualityProbe = function() {
+            const obs = readObservedQuality();
+            return { token: obs.token, height: obs.height, streamKind: obs.streamKind,
+                     requested: obs.requested, honoured: obs.honoured };
+          };
 
           function bindVideoEvents(v) {
             if (!v || v === boundVideo) return;
@@ -409,6 +473,17 @@ enum LumenEmbedConfig {
                 post({ type: 'videoDimensions', width: v.videoWidth || 0, height: v.videoHeight || 0 });
               }
             });
+
+            // Frame pump: instrument real frame delivery so native can spot a black/starved layer.
+            if (typeof v.requestVideoFrameCallback === 'function' && !v.__lumenFrameProbe) {
+              v.__lumenFrameProbe = true;
+              var onFrame = function() {
+                v.__lumenFrames = (v.__lumenFrames || 0) + 1;
+                v.__lumenLastFrameAt = performance.now();
+                v.requestVideoFrameCallback(onFrame);
+              };
+              v.requestVideoFrameCallback(onFrame);
+            }
           }
 
           function emitTelemetry() {
@@ -429,11 +504,20 @@ enum LumenEmbedConfig {
               const d = typeof mp.getDuration === 'function' ? mp.getDuration() : (v && isFinite(v.duration) ? v.duration : 0);
               const frac = typeof mp.getVideoLoadedFraction === 'function' ? mp.getVideoLoadedFraction() : 0;
               const st = typeof mp.getPlayerState === 'function' ? mp.getPlayerState() : -1;
-              const q = typeof mp.getPlaybackQuality === 'function' ? (mp.getPlaybackQuality() || '') : '';
+              const obs = readObservedQuality();
               const avail = typeof mp.getAvailableQualityLevels === 'function' ? (mp.getAvailableQualityLevels() || []) : [];
               const data = typeof mp.getVideoData === 'function' ? (mp.getVideoData() || {}) : {};
               if (data.video_id) activeVideoId = data.video_id;
-              if (q && q !== 'unknown') lastReportedQuality = q;
+
+              // Black-frame instrument: frames stopped arriving although the element claims to play.
+              if (v && !v.paused && v.readyState >= 2 && v.__lumenLastFrameAt &&
+                  performance.now() - v.__lumenLastFrameAt > 1500 && !window.__lumenBlack) {
+                window.__lumenBlack = true;
+                post({ type: 'blackFrame', msg: 'rs=' + v.readyState + ' vh=' + (v.videoHeight || 0) +
+                  ' t=' + v.currentTime.toFixed(2) + ' pm=' + (v.webkitPresentationMode || 'inline') });
+              } else if (v && v.readyState >= 2) {
+                window.__lumenBlack = false;
+              }
 
               post({
                 type: 'timeUpdate',
@@ -441,7 +525,7 @@ enum LumenEmbedConfig {
                 duration: isFinite(d) ? d : 0,
                 bufferedFraction: isFinite(frac) ? frac : 0,
                 state: st,
-                quality: (q && q !== 'unknown') ? q : (lastReportedQuality || desiredQualityToken),
+                quality: obs.token || 'auto',
                 availableQualities: avail,
                 title: data.title || '',
                 author: data.author || '',
@@ -473,8 +557,7 @@ enum LumenEmbedConfig {
                   post({ type: 'stateChange', state: st, videoId: activeVideoId });
                   emitTelemetry();
                 });
-                mp.addEventListener('onPlaybackQualityChange', function(q) {
-                  if (q && q !== 'unknown') lastReportedQuality = q;
+                mp.addEventListener('onPlaybackQualityChange', function() {
                   emitQualitySnapshot();
                 });
                 mp.addEventListener('onError', function(code) {
@@ -547,18 +630,30 @@ enum LumenEmbedConfig {
             }
           };
 
-          window.__lumenRecoverBuffering = function(sec) {
-            const mp = getPlayer();
-            if (mp) {
-              try {
-                if (typeof mp.seekTo === 'function') mp.seekTo(Math.max(0, Number(sec) || 0), true);
-                if (typeof mp.playVideo === 'function') mp.playVideo();
-              } catch (e) {}
-            }
+          // Non-destructive recovery: never rewinds a video that is already advancing.
+          // Returns 'unreachable' | 'already-playing' | 'resumed' | 'reloaded-seek' | 'error'.
+          window.__lumenRecoverBuffering = function(fallbackSec) {
+            var mp = getPlayer(); var v = getMainVideo();
+            if (!mp && !v) return 'unreachable';
+            try {
+              var cur = (mp && typeof mp.getCurrentTime === 'function')
+                ? Number(mp.getCurrentTime()) : (v ? Number(v.currentTime) : 0);
+              var st = (mp && typeof mp.getPlayerState === 'function') ? mp.getPlayerState() : -1;
+              var paused = (v && v.paused) || st === 2;
+              var fresh = !isFinite(cur) || cur < 1.0;
+              var target = fresh ? Math.max(0, Number(fallbackSec) || 0) : cur;
+              if (fresh && mp && typeof mp.seekTo === 'function') mp.seekTo(target, true);
+              if (paused) {
+                if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+                else if (v) v.play().catch(function() {});
+              }
+              return paused ? (fresh ? 'reloaded-seek' : 'resumed') : 'already-playing';
+            } catch (e) { return 'error'; }
           };
 
           window.__lumenSetQuality = function(qToken, qHeight) {
             applyQualityInternal(qToken, qHeight, true);
+            emitQualitySnapshot();
           };
 
           window.__lumenSetPlaybackRate = function(rate) {
@@ -573,16 +668,69 @@ enum LumenEmbedConfig {
             document.documentElement.classList.toggle('lumen-aspect-fill', Boolean(fill));
           };
 
-          window.__lumenEnterPiP = function() {
+          function pipTargetVideo() {
             const v = getMainVideo();
-            if (!v) return;
+            if (!v) return null;
             try {
-              if (typeof v.webkitSetPresentationMode === 'function') {
-                v.webkitSetPresentationMode('picture-in-picture');
-              } else if (typeof v.requestPictureInPicture === 'function') {
-                v.requestPictureInPicture().catch(function() {});
-              }
+              v.setAttribute('playsinline', '');
+              v.playsInline = true;
+              v.removeAttribute('disablepictureinpicture');
+              v.disablePictureInPicture = false;
             } catch (e) {}
+            return v;
+          }
+          function pipSupported(v) {
+            try { return !!(v && typeof v.webkitSupportsPresentationMode === 'function' &&
+                            v.webkitSupportsPresentationMode('picture-in-picture')); } catch (e) { return false; }
+          }
+          function pipMode(v) {
+            try { return v ? (v.webkitPresentationMode || 'inline') : 'none'; } catch (e) { return 'none'; }
+          }
+          function performPiP() {
+            const v = pipTargetVideo();
+            if (!v) { post({ type: 'pipFailed', reason: 'no-video' }); return; }
+            if (!pipSupported(v)) { post({ type: 'pipFailed', reason: 'unsupported' }); return; }
+            try { v.webkitSetPresentationMode('picture-in-picture'); }
+            catch (e) { post({ type: 'pipFailed', reason: 'exception:' + (e && e.name ? e.name : 'unknown') }); }
+          }
+          window.__lumenPiPArmed = false;
+          window.__lumenSetPiPArmed = function(v) { window.__lumenPiPArmed = !!v; };
+          // evaluateJavaScript carries no user activation: the real PiP trigger is the in-page hotspot gesture.
+          window.__lumenEnterPiP = function() { performPiP(); };
+          window.__lumenInstallPiPHotspot = function(left, top, w, h) {
+            try {
+              var el = document.getElementById('lumen-pip-hotspot');
+              if (!el) {
+                el = document.createElement('div');
+                el.id = 'lumen-pip-hotspot';
+                el.setAttribute('role', 'button');
+                el.setAttribute('aria-label', 'Picture in Picture');
+                var handler = function(ev) {
+                  if (!window.__lumenPiPArmed) return;
+                  ev.preventDefault(); ev.stopPropagation();
+                  performPiP();
+                };
+                el.addEventListener('touchend', handler, { passive: false });
+                el.addEventListener('click', handler);
+                (document.body || document.documentElement).appendChild(el);
+              }
+              el.style.cssText = 'position:fixed !important;left:' + Math.round(left) + 'px !important;' +
+                'top:' + Math.round(top) + 'px !important;width:' + Math.round(w) + 'px !important;' +
+                'height:' + Math.round(h) + 'px !important;background:transparent !important;border:0 !important;' +
+                'z-index:2147483647 !important;pointer-events:auto !important;' +
+                '-webkit-tap-highlight-color:transparent !important;';
+            } catch (e) {}
+          };
+          window.__lumenRemovePiPHotspot = function() {
+            try { var el = document.getElementById('lumen-pip-hotspot'); if (el && el.parentNode) el.parentNode.removeChild(el); } catch (e) {}
+          };
+          window.__lumenPiPDiagnostics = function() {
+            const v = getMainVideo();
+            return JSON.stringify({
+              hasVideo: !!v, supported: pipSupported(v), mode: pipMode(v),
+              hasBeenActive: navigator.userActivation ? !!navigator.userActivation.hasBeenActive : false,
+              armed: !!window.__lumenPiPArmed, hotspot: !!document.getElementById('lumen-pip-hotspot')
+            });
           };
 
           window.__lumenExitPiP = function() {
@@ -601,6 +749,41 @@ enum LumenEmbedConfig {
     }
 }
 
+// MARK: - In-Memory Diagnostic Ring Buffer (copyable from Settings)
+
+/// Tiny in-memory diagnostic ring buffer, copyable from Settings.
+enum LumenDiag {
+    private static let logger = Logger(subsystem: "com.lumen.video", category: "playback")
+    private static let lock = NSLock()
+    private static var buffer: [String] = []
+    private static let capacity = 200
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
+
+    static func log(_ message: String) {
+        let line = "\(formatter.string(from: Date())) \(message)"
+        logger.debug("\(line, privacy: .public)")
+        lock.lock()
+        buffer.append(line)
+        if buffer.count > capacity { buffer.removeFirst(buffer.count - capacity) }
+        lock.unlock()
+    }
+
+    static func snapshot() -> String {
+        lock.lock()
+        let copy = buffer.suffix(120)
+        lock.unlock()
+        return copy.joined(separator: "\n")
+    }
+
+    static func clear() {
+        lock.lock(); buffer.removeAll(); lock.unlock()
+    }
+}
+
 // MARK: - Pure Watchdog Logic (2.5s Buffering / Stall Recovery)
 
 struct LumenWatchdogEvaluator {
@@ -615,13 +798,17 @@ struct LumenWatchdogEvaluator {
         embedState: LumenEmbedState,
         lastProgressAt: Date,
         bufferingSince: Date?,
+        isInBackground: Bool = false,
+        foregroundGraceUntil: Date = .distantPast,
+        isPlayerReady: Bool = true,
         now: Date = Date()
     ) -> Bool {
-        guard shouldBePlaying else { return false }
+        guard shouldBePlaying, !isInBackground, isPlayerReady, now >= foregroundGraceUntil else { return false }
+        if embedState == .paused || embedState == .ended { return false }
         if embedState == .buffering, let since = bufferingSince {
             return now.timeIntervalSince(since) >= stallThresholdSeconds
         }
-        if embedState == .playing || embedState == .unstarted {
+        if embedState == .playing || embedState == .unstarted || embedState == .cued {
             return now.timeIntervalSince(lastProgressAt) >= stallThresholdSeconds + 0.5
         }
         return false

@@ -22,7 +22,7 @@ final class LumenEmbedSurfaceView: UIView {
         super.init(frame: CGRect(x: 0, y: 0, width: 375, height: 211))
         backgroundColor = .black
         clipsToBounds = true
-        isUserInteractionEnabled = false
+        isUserInteractionEnabled = true
 
         webView.translatesAutoresizingMaskIntoConstraints = true
         webView.frame = bounds
@@ -58,9 +58,16 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     var onReady: ((String) -> Void)?
     var onStateChanged: ((LumenEmbedState, String) -> Void)?
     var onTelemetry: ((Double, Double, Double, LumenEmbedState, String, [String], String, String, String) -> Void)?
+    /// Kept for source compatibility; the switch publishes onQualityReport instead (no duplicates).
     var onQualityChanged: ((String, [String], Int) -> Void)?
+    var onQualityReport: ((LumenQualityReport) -> Void)?
     var onPiPStateChanged: ((String, Bool) -> Void)?
+    var onPiPFailed: ((String) -> Void)?
     var onError: ((Int, String) -> Void)?
+    var onEmbedBlocked: ((String, String) -> Void)?
+    var onWebContentTerminated: (() -> Void)?
+    var onBlackFrame: ((String) -> Void)?
+    var onDebugLog: ((String) -> Void)?
 
     private var isContentBlockerReady = false
     private var isPlayerBootstrapped = false
@@ -68,6 +75,15 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     private var triedStandardHostForVideo: String = ""
     private var activeVideoId: String = ""
     private var pendingLoadRequest: (videoId: String, startSeconds: Double, quality: LumenQuality, rate: Double)?
+    private var shouldAutoplay = true
+    private var autoplayRetryTask: DispatchWorkItem?
+
+    /// True from a navigation start until it finishes/fails: no JS command is valid meanwhile.
+    private(set) var isPageLoadInFlight: Bool = false
+    /// Last confirmed playback position, so recovery reloads never restart at 0.
+    private(set) var lastKnownSeconds: Double = 0
+
+    var isReadyForCommands: Bool { isPlayerBootstrapped && !isPageLoadInFlight && !activeVideoId.isEmpty }
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -94,7 +110,9 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         wv.scrollView.isScrollEnabled = false
         wv.scrollView.bounces = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
-        wv.isUserInteractionEnabled = false
+        wv.isUserInteractionEnabled = true
+        wv.allowsBackForwardNavigationGestures = false
+        if #available(iOS 16.4, *) { wv.isInspectable = true }
 
         self.webView = wv
         self.surfaceView = LumenEmbedSurfaceView(webView: wv)
@@ -107,6 +125,8 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     }
 
     deinit {
+        autoplayRetryTask?.cancel()
+        webView.stopLoading()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "lumenEmbedBridge")
     }
 
@@ -159,7 +179,11 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         let cleanId = LumenEmbedConfig.sanitizeVideoId(videoId)
         guard !cleanId.isEmpty else { return }
 
+        lastKnownSeconds = max(0, startSeconds)
+        shouldAutoplay = true
+
         guard isContentBlockerReady else {
+            isPageLoadInFlight = true
             pendingLoadRequest = (cleanId, startSeconds, preferredQuality, playbackRate)
             return
         }
@@ -179,24 +203,24 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         isPlayerBootstrapped = false
         isFallbackWatchMode = false
         if let req = LumenEmbedConfig.makeEmbedRequest(videoId: cleanId, startSeconds: startSeconds, muted: false) {
+            isPageLoadInFlight = true
             webView.load(req)
         }
     }
 
-    /// Clean fallback when an uploader explicitly disabled embedding (YouTube Error 101 / 150).
-    /// Loads inside the same isolated ad-blocked WebView with pointer-events: none & full-bleed <video>.
+    /// Embed-disabled (101 / 150 / UNPLAYABLE) surface: never navigates again, never restarts a video.
+    /// The playback engine surfaces a native notice with "Open in Safari" instead of a third YouTube page.
     func loadEmbedRestrictedFallback(videoId: String, startSeconds: Double) {
         let cleanId = LumenEmbedConfig.sanitizeVideoId(videoId)
         guard !cleanId.isEmpty else { return }
         isPlayerBootstrapped = false
-        isFallbackWatchMode = true
+        shouldAutoplay = false
+        autoplayRetryTask?.cancel()
         activeVideoId = cleanId
-        let t = max(0, Int(startSeconds.rounded(.down)))
-        var urlStr = "https://m.youtube.com/watch?v=\(cleanId)"
-        if t > 0 { urlStr += "&t=\(t)s" }
-        if let url = URL(string: urlStr) {
-            webView.load(URLRequest(url: url))
-        }
+        lastKnownSeconds = max(0, startSeconds)
+        pauseImmediate()
+        LumenDiag.log("embed blocked fallback for \(cleanId)")
+        onEmbedBlocked?(cleanId, "Este vídeo solo se puede ver en YouTube")
     }
 
     func playVideo() {
@@ -208,6 +232,8 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     }
 
     func pauseVideo() {
+        shouldAutoplay = false
+        autoplayRetryTask?.cancel()
         if isFallbackWatchMode {
             evaluate("document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch(e){}});")
         } else {
@@ -235,12 +261,34 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
-    func recoverFromBuffering(at seconds: Double) {
+    /// Non-destructive recovery. Returns 'already-playing' | 'resumed' | 'reloaded-seek' |
+    /// 'unreachable' | 'no-bridge' | 'error'.
+    func recoverFromBuffering(at seconds: Double, completion: ((String) -> Void)? = nil) {
         let clamped = max(0, seconds.isFinite ? seconds : 0)
+        let sec = String(format: "%.2f", clamped)
+        let cb = completion
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.recoverFromBuffering(at: clamped, completion: cb)
+            }
+            return
+        }
         if isFallbackWatchMode {
-            evaluate("var v=document.querySelector('video'); if(v){v.currentTime=\(String(format: "%.2f", clamped)); v.play().catch(()=>{});}")
-        } else {
-            evaluate("window.__lumenRecoverBuffering && window.__lumenRecoverBuffering(\(String(format: "%.2f", clamped)));")
+            webView.evaluateJavaScript(
+                "(function(){var v=document.querySelector('video');if(!v){return 'unreachable';}" +
+                "if(v.paused){v.currentTime=\(sec);v.play().catch(function(){});return 'resumed';}" +
+                "return 'already-playing';})()"
+            ) { result, _ in cb?((result as? String) ?? "unknown") }
+            return
+        }
+        webView.evaluateJavaScript(
+            "window.__lumenRecoverBuffering ? window.__lumenRecoverBuffering(\(sec)) : 'no-bridge';"
+        ) { result, error in
+            if error != nil {
+                cb?("unreachable")
+                return
+            }
+            cb?((result as? String) ?? "unknown")
         }
     }
 
@@ -281,7 +329,59 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
+    /// Reads the real presentation mode of the main <video>. nil when there is no video element.
+    func readPresentationMode(after delay: TimeInterval, completion: @escaping (String?) -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self else {
+                completion(nil)
+                return
+            }
+            self.webView.evaluateJavaScript(
+                "(function(){var v=document.querySelector('video');return v?(v.webkitPresentationMode||'inline'):null;})()"
+            ) { result, _ in completion(result as? String) }
+        }
+    }
+
+    /// Installs/updates the invisible PiP hotspot inside the page. `rect` is in surfaceView (point) coordinates.
+    func installPiPHotspot(_ rect: CGRect) {
+        let left = Int(rect.minX.rounded())
+        let top = Int(rect.minY.rounded())
+        let w = Int(max(24, rect.width).rounded())
+        let h = Int(max(24, rect.height).rounded())
+        evaluate("window.__lumenInstallPiPHotspot && window.__lumenInstallPiPHotspot(\(left), \(top), \(w), \(h));")
+    }
+
+    func setPiPArmed(_ armed: Bool) {
+        evaluate("window.__lumenSetPiPArmed && window.__lumenSetPiPArmed(\(armed ? "true" : "false"));")
+    }
+
+    func removePiPHotspot() {
+        evaluate("window.__lumenRemovePiPHotspot && window.__lumenRemovePiPHotspot();")
+    }
+
+    /// Forces a layout + tiny seek so WebKit re-attaches the video layer after a UIView reparent.
+    func repaintAfterReparent() {
+        webView.setNeedsLayout()
+        webView.layoutIfNeeded()
+        evaluate("""
+        (function(){try{var v=document.querySelector('video');
+          if(!v||v.paused||v.readyState<2)return;
+          var t=v.currentTime,d=isFinite(v.duration)?v.duration:0;
+          if(d>0&&t<d-0.05){v.currentTime=t+0.001;}}catch(e){}})();
+        """)
+    }
+
+    func piPDiagnostics(completion: ((String) -> Void)? = nil) {
+        let cb = completion
+        webView.evaluateJavaScript("window.__lumenPiPDiagnostics ? window.__lumenPiPDiagnostics() : 'no-bridge';") { result, _ in
+            cb?((result as? String) ?? "unknown")
+        }
+    }
+
     func stopAndClear() {
+        shouldAutoplay = false
+        autoplayRetryTask?.cancel()
+        removePiPHotspot()
         pauseImmediate()
         activeVideoId = ""
     }
@@ -293,6 +393,46 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
             DispatchQueue.main.async { [weak self] in
                 self?.webView.evaluateJavaScript(js, completionHandler: nil)
             }
+        }
+    }
+
+    // MARK: - Autoplay Retry (Recoveries may land before the player accepts playVideo)
+
+    private func scheduleAutoplayRetry() {
+        autoplayRetryTask?.cancel()
+        let task = DispatchWorkItem { [weak self] in
+            guard let self = self, self.shouldAutoplay else { return }
+            self.evaluate("window.__lumenPlay && window.__lumenPlay();")
+        }
+        autoplayRetryTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: task)
+    }
+
+    // MARK: - Standard-Host Retry & Human Readable Block Reasons
+
+    private func retryOnStandardHost(startSeconds: Double) -> Bool {
+        guard !activeVideoId.isEmpty, triedStandardHostForVideo != activeVideoId else { return false }
+        triedStandardHostForVideo = activeVideoId
+        isPlayerBootstrapped = false
+        isPageLoadInFlight = true
+        guard let req = LumenEmbedConfig.makeEmbedRequest(
+            videoId: activeVideoId,
+            startSeconds: startSeconds,
+            muted: false,
+            useStandardHostFallback: true
+        ) else { return false }
+        webView.load(req)
+        LumenDiag.log("retry standard host \(activeVideoId) @\(Int(startSeconds))s")
+        return true
+    }
+
+    private static func humanReason(status: String, reason: String) -> String {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        switch status {
+        case "LOGIN_REQUIRED": return "YouTube pide iniciar sesión para este vídeo"
+        case "UNPLAYABLE":     return "El propietario no permite la reproducción incrustada"
+        default:               return "Este vídeo no está disponible para incrustar"
         }
     }
 
@@ -310,6 +450,7 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
                 self.isPlayerBootstrapped = true
                 let vid = (body["videoId"] as? String) ?? self.activeVideoId
                 self.onReady?(vid)
+                self.scheduleAutoplayRetry()
 
             case "stateChange":
                 let raw = (body["state"] as? Int) ?? -1
@@ -329,17 +470,36 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
                 let author = (body["author"] as? String) ?? ""
                 let vid = (body["videoId"] as? String) ?? self.activeVideoId
                 self.onTelemetry?(currentTime, duration, buffered, state, quality, avail, title, author, vid)
+                if currentTime > 0 { self.lastKnownSeconds = currentTime }
+                self.isPageLoadInFlight = false
 
             case "qualityChange":
                 let quality = (body["quality"] as? String) ?? ""
+                let requested = (body["requestedQuality"] as? String) ?? ""
                 let avail = (body["availableQualities"] as? [String]) ?? []
                 let height = (body["videoHeight"] as? Int) ?? 0
-                self.onQualityChanged?(quality, avail, height)
+                let streamKind = (body["streamKind"] as? String) ?? ""
+                let honoured = (body["honoured"] as? Bool) ?? false
+                self.onQualityReport?(LumenQualityReport(
+                    requestedToken: requested,
+                    reportedToken: quality,
+                    availableTokens: avail,
+                    videoHeight: height,
+                    streamKind: streamKind,
+                    isHonoured: honoured
+                ))
 
             case "videoDimensions":
                 let height = (body["height"] as? Int) ?? 0
                 if height > 0 {
-                    self.onQualityChanged?("", [], height)
+                    self.onQualityReport?(LumenQualityReport(
+                        requestedToken: "",
+                        reportedToken: "",
+                        availableTokens: [],
+                        videoHeight: height,
+                        streamKind: "",
+                        isHonoured: false
+                    ))
                 }
 
             case "pipState":
@@ -347,23 +507,39 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
                 let paused = (body["paused"] as? Bool) ?? false
                 self.onPiPStateChanged?(mode, paused)
 
+            case "pipFailed":
+                let reason = (body["reason"] as? String) ?? "unknown"
+                LumenDiag.log("pipFailed \(reason)")
+                self.onPiPFailed?(reason)
+
+            case "blackFrame":
+                let msg = (body["msg"] as? String) ?? ""
+                self.onBlackFrame?(msg)
+
+            case "debug":
+                let msg = (body["msg"] as? String) ?? ""
+                self.onDebugLog?(msg)
+
             case "error":
                 let code = (body["code"] as? Int) ?? -1
                 let vid = (body["videoId"] as? String) ?? self.activeVideoId
-                self.onError?(code, vid)
+                if (code == 152 || code == 153),
+                   self.retryOnStandardHost(startSeconds: self.lastKnownSeconds) {
+                    LumenDiag.log("embed error \(code) → standard host retry")
+                } else {
+                    LumenDiag.log("embed error \(code) for \(vid)")
+                    self.onError?(code, vid)
+                }
 
             case "playabilityBlocked":
                 let status = (body["status"] as? String) ?? ""
-                if status == "LOGIN_REQUIRED" && self.triedStandardHostForVideo != self.activeVideoId && !self.activeVideoId.isEmpty {
-                    self.triedStandardHostForVideo = self.activeVideoId
-                    self.isPlayerBootstrapped = false
-                    if let req = LumenEmbedConfig.makeEmbedRequest(
-                        videoId: self.activeVideoId,
-                        startSeconds: 0,
-                        muted: false,
-                        useStandardHostFallback: true
-                    ) {
-                        self.webView.load(req)
+                let reason = (body["reason"] as? String) ?? ""
+                if !self.activeVideoId.isEmpty {
+                    let retried = self.retryOnStandardHost(startSeconds: self.lastKnownSeconds)
+                    if !retried {
+                        let human = Self.humanReason(status: status, reason: reason)
+                        LumenDiag.log("playabilityBlocked \(status) for \(self.activeVideoId)")
+                        self.onEmbedBlocked?(self.activeVideoId, human)
                     }
                 }
 
@@ -404,7 +580,19 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        isPlayerBootstrapped = false
+        isPageLoadInFlight = true
+        LumenDiag.log("didStartProvisional \(webView.url?.absoluteString ?? "-")")
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        LumenDiag.log("didCommit \(webView.url?.absoluteString ?? "-")")
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isPageLoadInFlight = false
+        LumenDiag.log("didFinish \(webView.url?.absoluteString ?? "-")")
         guard isFallbackWatchMode else { return }
         // In fallback mode for embed-disabled videos, kick off telemetry polling & playback
         let fallbackJS = """
@@ -434,5 +622,22 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         })();
         """
         evaluate(fallbackJS)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        isPageLoadInFlight = false
+        LumenDiag.log("didFail \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        isPageLoadInFlight = false
+        LumenDiag.log("didFailProvisional \(error.localizedDescription)")
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        isPlayerBootstrapped = false
+        isPageLoadInFlight = false
+        LumenDiag.log("WebContent terminated")
+        onWebContentTerminated?()
     }
 }
