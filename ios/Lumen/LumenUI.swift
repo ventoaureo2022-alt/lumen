@@ -615,6 +615,28 @@ struct LumenPlayerView: View {
                         .allowsHitTesting(false)
                 }
 
+                // Layer 4B: Native "Tap to play" (WebKit rejected autoplay — never a dead black frame)
+                if engine.needsUserPlayTap {
+                    Button {
+                        haptic(.medium)
+                        engine.resume()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(.ultraThinMaterial)
+                                .frame(width: 78, height: 78)
+                                .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 1))
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 30, weight: .bold))
+                                .foregroundColor(.white)
+                                .offset(x: 2)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Reproducir")
+                    .zIndex(48)
+                }
+
                 // Layer 5: Minimalist Apple Liquid Glass HUD (permanently mounted so Quality Menu stays rock-solid!)
                 expandedHUD(isFullscreen: isFullscreen)
                     .opacity(controlsVisible ? 1 : 0)

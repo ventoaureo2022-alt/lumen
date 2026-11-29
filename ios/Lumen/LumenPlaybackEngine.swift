@@ -117,6 +117,8 @@ final class LumenPlaybackEngine: ObservableObject {
     // Native playback notice for embed errors (nil = no notice) + blocked video for "Open in Safari"
     @Published var playbackNotice: String? = nil
     @Published var embedBlockedVideoId: String? = nil
+    /// Autoplay was rejected by WebKit: show a big native play button instead of a dead black frame.
+    @Published var needsUserPlayTap: Bool = false
 
     // Isolated high-frequency clock (only scrubber & mini progress bar observe this)
     let clock = LumenPlaybackClock()
@@ -162,6 +164,11 @@ final class LumenPlaybackEngine: ObservableObject {
     private var blackFrameRecoveries = 0
     private var lastPiPHotspotRect: CGRect?
     private var lastPiPHotspotArmed = false
+
+    // Bootstrap & autoplay supervision: never leave the user staring at an endless black spinner.
+    private var bootstrapDeadline: DispatchWorkItem?
+    private var autoplayProbe: DispatchWorkItem?
+    private var bootstrappedCurrentVideo = false
 
     // Delegate closures wired by LumenWebModel
     var onToast: ((String) -> Void)?
@@ -540,6 +547,12 @@ final class LumenPlaybackEngine: ObservableObject {
         )
         LumenDiag.log("open \(cleanId) @\(Int(resumeSec))s")
 
+        // Supervision: fail loudly after 14 s without a bootstrapped player, and offer a native
+        // "tap to play" if WebKit silently rejects autoplay.
+        bootstrappedCurrentVideo = false
+        needsUserPlayTap = false
+        scheduleBootstrapDeadline()
+
         if resumeSec >= 5.0 {
             onToast?("Reanudando en \(Self.formatCompactTime(resumeSec))")
         }
@@ -594,12 +607,56 @@ final class LumenPlaybackEngine: ObservableObject {
         guard currentVideoId != nil else { return }
         LumenAudioSession.shared.ensureActive()
         shouldBePlaying = true
+        needsUserPlayTap = false
         lastProgressAt = Date()
         bufferingSince = Date()
         recoveryAttempts = 0
         embedEngine.playVideo()
+        scheduleAutoplayProbe()
         updateNowPlaying(forcePaused: false)
         onPlaybackStateChanged?(true)
+    }
+
+    // MARK: - Bootstrap & Autoplay Supervision (no endless black spinner)
+
+    private func scheduleBootstrapDeadline() {
+        bootstrapDeadline?.cancel()
+        let task = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            guard !self.bootstrappedCurrentVideo, self.currentVideoId != nil,
+                  self.playbackNotice == nil else { return }
+            LumenDiag.log("bootstrap timeout after 14s")
+            self.failPlayback("No se pudo cargar el reproductor. Comprueba tu conexión y reintenta.")
+        }
+        bootstrapDeadline = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14.0, execute: task)
+    }
+
+    private func scheduleAutoplayProbe() {
+        autoplayProbe?.cancel()
+        let first = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            guard self.shouldBePlaying, !self.isPlaying, self.playbackNotice == nil else { return }
+            LumenDiag.log("autoplay probe → playVideo()")
+            self.embedEngine.playVideo()
+            let second = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                guard self.shouldBePlaying, !self.isPlaying, self.playbackNotice == nil else { return }
+                LumenDiag.log("autoplay blocked → tap to play")
+                self.needsUserPlayTap = true
+            }
+            self.autoplayProbe = second
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: second)
+        }
+        autoplayProbe = first
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: first)
+    }
+
+    private func cancelPlaybackSupervision() {
+        bootstrapDeadline?.cancel()
+        bootstrapDeadline = nil
+        autoplayProbe?.cancel()
+        autoplayProbe = nil
     }
 
     func seek(to seconds: Double) {
@@ -712,6 +769,9 @@ final class LumenPlaybackEngine: ObservableObject {
         resumeTargetSecond = 0
         bootRecoveryCount = 0
         blackFrameRecoveries = 0
+        cancelPlaybackSupervision()
+        needsUserPlayTap = false
+        bootstrappedCurrentVideo = false
         surfaceClaimByOwner.removeAll()
         embedEngine.stopAndClear()
         currentVideoId = nil
@@ -738,7 +798,9 @@ final class LumenPlaybackEngine: ObservableObject {
         isPlaying = false
         isLoading = false
         isBuffering = false
+        needsUserPlayTap = false
         bufferingSince = nil
+        cancelPlaybackSupervision()
         playbackNotice = reason
         embedBlockedVideoId = currentVideoId
         LumenDiag.log("failPlayback \(reason)")
@@ -865,6 +927,10 @@ final class LumenPlaybackEngine: ObservableObject {
             guard let self = self else { return }
             self.isLoading = false
             self.lastProgressAt = Date()
+            self.bootstrappedCurrentVideo = true
+            self.bootstrapDeadline?.cancel()
+            self.bootstrapDeadline = nil
+            self.scheduleAutoplayProbe()
             // A page (re)load wipes the in-page DOM hotspot: re-install it so the PiP button keeps working.
             if let rect = self.lastPiPHotspotRect {
                 self.embedEngine.setPiPArmed(self.lastPiPHotspotArmed)
@@ -880,6 +946,7 @@ final class LumenPlaybackEngine: ObservableObject {
                 self.isLoading = false
                 self.isBuffering = false
                 self.isPlaying = true
+                self.needsUserPlayTap = false
                 self.bufferingSince = nil
                 self.recoveryAttempts = 0
                 self.lastProgressAt = Date()
