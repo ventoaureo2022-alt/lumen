@@ -705,8 +705,7 @@ struct LumenPlayerView: View {
         .onChange(of: engine.pageGesturesAlive) { _ in
             scheduleHideControls()
         }
-        .onChange(of: controlsVisible) { visible in
-        }
+        .onChange(of: engine.isPlaying) { playing in
             if playing { scheduleHideControls() }
         }
     }
