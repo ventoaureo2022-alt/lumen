@@ -246,7 +246,7 @@ jobs:
                   window.contentView?.addSubview(expandedHost)
                   window.contentView?.addSubview(miniHost)
                   window.contentView?.addSubview(fullscreenHost)
-                  window.orderBack(nil)
+                  window.makeKeyAndOrderFront(nil)
 
                   let config = WKWebViewConfiguration()
                   config.mediaTypesRequiringUserActionForPlayback = []
@@ -259,6 +259,7 @@ jobs:
                   config.userContentController = ucc
 
                   webView = WKWebView(frame: expandedHost.bounds, configuration: config)
+                  webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
                   super.init()
                   ucc.add(self, name: "lumenEmbedBridge")
                   webView.navigationDelegate = self

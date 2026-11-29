@@ -88,14 +88,15 @@ enum LumenEmbedState: Int, Equatable {
 // MARK: - Embed Configuration, Content Blocker Rules & Bidirectional IFrame Bridge HTML/JS
 
 enum LumenEmbedConfig {
-    static let embedOrigin = "https://www.youtube-nocookie.com"
+    static let embedHost = "https://www.youtube-nocookie.com"
+    static let embedOrigin = "https://lumen-video.onrender.com"
     static let compactPiPSize = CGSize(width: 160, height: 90)
     static let watchdogBufferingThreshold: TimeInterval = 2.5
 
     /// Official clean privacy-enhanced YouTube embed URL (zero throttling, zero 403s).
     static func embedURLString(videoId: String, startSeconds: Double = 0) -> String {
         let safeId = sanitizeVideoId(videoId)
-        var url = "https://www.youtube-nocookie.com/embed/\(safeId)?enablejsapi=1&playsinline=1&controls=0&rel=0&iv_load_policy=3&modestbranding=1&fs=0&autoplay=1&disablekb=1&cc_load_policy=0&origin=\(embedOrigin)"
+        var url = "\(embedHost)/embed/\(safeId)?enablejsapi=1&playsinline=1&controls=0&rel=0&iv_load_policy=3&modestbranding=1&fs=0&autoplay=1&disablekb=1&cc_load_policy=0&origin=\(embedOrigin)"
         let startInt = max(0, Int(startSeconds.rounded(.down)))
         if startInt > 0 {
             url += "&start=\(startInt)"
@@ -121,11 +122,9 @@ enum LumenEmbedConfig {
       { "trigger": { "url-filter": ".*googletagmanager\\\\.com.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube(-nocookie)?\\\\.com/pagead/.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube(-nocookie)?\\\\.com/api/stats/ads.*" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": ".*youtube(-nocookie)?\\\\.com/api/stats/atr.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube(-nocookie)?\\\\.com/get_midroll_.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube(-nocookie)?\\\\.com/pcs/activeview.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*youtube(-nocookie)?\\\\.com/youtubei/v1/log_event.*" }, "action": { "type": "block" } },
-      { "trigger": { "url-filter": ".*youtube(-nocookie)?\\\\.com/ptracking.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*play\\\\.google\\\\.com/log.*" }, "action": { "type": "block" } },
       { "trigger": { "url-filter": ".*static\\\\.doubleclick\\\\.net.*" }, "action": { "type": "block" } }
     ]
@@ -307,11 +306,11 @@ enum LumenEmbedConfig {
         });
       }
 
+      let lastDiag = '';
       setInterval(function() {
         const v = getMainVideo();
         if (v) {
           bindVideoEvents(v);
-          // Safety net: if an unblocked ad overlay ever slips into DOM, fast-skip immediately
           const mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
           if (mp && mp.classList && mp.classList.contains('ad-showing')) {
             try {
@@ -319,6 +318,12 @@ enum LumenEmbedConfig {
               const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
               if (skip) skip.click();
             } catch (e) {}
+          }
+          const errReason = document.querySelector('.ytp-error-content-wrap-reason, .ytp-error-content-wrap-subreason');
+          const diag = 'rs=' + v.readyState + ' ns=' + v.networkState + ' paused=' + v.paused + ' muted=' + v.muted + ' err=' + (v.error ? v.error.code : 0) + ' uiErr=' + (errReason ? (errReason.textContent || '').trim().slice(0, 60) : '');
+          if (diag !== lastDiag) {
+            lastDiag = diag;
+            postNative({ type: 'debug', msg: 'iframe_video ' + diag });
           }
         }
       }, 450);
@@ -607,7 +612,7 @@ enum LumenEmbedConfig {
               window.onYouTubeIframeAPIReady = function() {
                 post({ type: 'debug', msg: 'iframe_api_ready' });
                 player = new YT.Player('lumen-yt-frame', {
-                  host: '\(embedOrigin)',
+                  host: '\(embedHost)',
                   width: '100%',
                   height: '100%',
                   videoId: activeVideoId,
