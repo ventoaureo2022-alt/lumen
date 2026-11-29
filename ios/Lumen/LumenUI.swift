@@ -593,6 +593,9 @@ struct LumenPlayerView: View {
                         handlePanEnded(translation: translation, velocity: velocity, isEdge: isEdge, isFullscreen: isFullscreen)
                     }
                 )
+                // Every touch in the video area must reach the WKWebView: the in-page gesture shield is
+                // the only path with real user activation for WebKit PiP.
+                .allowsHitTesting(false)
 
                 // Layer 3: Subtle Coral Loading Indicator
                 if (engine.isLoading || engine.isBuffering) && !controlsVisible {
@@ -695,6 +698,8 @@ struct LumenPlayerView: View {
         .padding(.bottom, isMini ? dockTotalBottomOffset : 0)
         .shadow(color: .black.opacity(isMini ? 0.55 : 0.25), radius: isMini ? 18 : 10, y: isMini ? 8 : 4)
         .onAppear {
+            engine.onToggleControls = { toggleControls() }
+            engine.onSeekRipple = { text in showSeekRipple(text) }
             engine.armPiPHotspot(isExpandedSurface ? pipRect : nil, armed: controlsVisible)
             scheduleHideControls()
         }
@@ -703,9 +708,14 @@ struct LumenPlayerView: View {
             dragY = 0
             miniDragY = 0
             controlsVisible = true
+            engine.onToggleControls = { toggleControls() }
+            engine.onSeekRipple = { text in showSeekRipple(text) }
             scheduleHideControls()
             let isExpandedNow = (mode == .expanded || mode == .fullscreen)
             engine.armPiPHotspot(isExpandedNow ? hudPiPRect(for: containerSize) : nil, armed: true)
+        }
+        .onChange(of: engine.pageGesturesAlive) { _ in
+            scheduleHideControls()
         }
         .onChange(of: controlsVisible) { visible in
             engine.armPiPHotspot(engine.showsExpandedSurface ? hudPiPRect(for: containerSize) : nil, armed: visible)
@@ -1109,6 +1119,12 @@ struct LumenPlayerView: View {
     }
 
     private func scheduleHideControls() {
+        // No proven in-page gestures yet: keep the HUD pinned so the app stays 100% usable with buttons.
+        guard engine.pageGesturesAlive else {
+            cancelHideControls()
+            withAnimation(.easeInOut(duration: 0.18)) { controlsVisible = true }
+            return
+        }
         cancelHideControls()
         guard engine.isPlaying && !isScrubbing else { return }
         let delay: TimeInterval = engine.isFullscreen ? 8.0 : 3.2

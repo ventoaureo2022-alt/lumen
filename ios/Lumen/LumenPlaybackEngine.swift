@@ -119,6 +119,9 @@ final class LumenPlaybackEngine: ObservableObject {
     @Published var embedBlockedVideoId: String? = nil
     /// Autoplay was rejected by WebKit: show a big native play button instead of a dead black frame.
     @Published var needsUserPlayTap: Bool = false
+    /// The in-page gesture shield has delivered at least one gesture for the current video.
+    /// While false the native HUD stays pinned (the app must never become unusable without gestures).
+    @Published var pageGesturesAlive: Bool = false
 
     // Isolated high-frequency clock (only scrubber & mini progress bar observe this)
     let clock = LumenPlaybackClock()
@@ -165,6 +168,10 @@ final class LumenPlaybackEngine: ObservableObject {
     private var lastPiPHotspotRect: CGRect?
     private var lastPiPHotspotArmed = false
 
+    // In-page gesture scrub bookkeeping (horizontal drag = scrubbing)
+    private var scrubBaseTime: Double = 0
+    private var lastScrubSendAt: Date = .distantPast
+
     // Bootstrap & autoplay supervision: never leave the user staring at an endless black spinner.
     private var bootstrapDeadline: DispatchWorkItem?
     private var autoplayProbe: DispatchWorkItem?
@@ -176,6 +183,9 @@ final class LumenPlaybackEngine: ObservableObject {
     var onPlaybackStateChanged: ((Bool) -> Void)?
     var onPiPClosedPauseWebView: (() -> Void)?
     var onRequestVideoDetailRoute: ((String) -> Void)?
+    /// Wired by the HUD so in-page gestures can drive native controls.
+    var onToggleControls: (() -> Void)?
+    var onSeekRipple: ((String) -> Void)?
 
     // Convenience state accessors
     var isVisible: Bool { mode != .hidden }
@@ -309,6 +319,10 @@ final class LumenPlaybackEngine: ObservableObject {
     func handleWillResignActive() {
         snapshotPositionForBackground()
         saveCurrentHistory(force: true)
+        // Best-effort PiP right before the app leaves the foreground: no anchor shrinking, no toasts.
+        if isVisible, shouldBePlaying, autoPiPEnabled, !isPiPActive, currentVideoId != nil {
+            embedEngine.enterPictureInPicture()
+        }
     }
 
     private func snapshotPositionForBackground() {
@@ -529,6 +543,10 @@ final class LumenPlaybackEngine: ObservableObject {
         blackFrameRecoveries = 0
         needsRepaintAfterAttach = false
         foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
+        // A new page means a new shield: the first gesture must prove itself again.
+        pageGesturesAlive = false
+        scrubBaseTime = 0
+        lastScrubSendAt = .distantPast
 
         clock.currentTime = resumeSec
         clock.duration = 0
@@ -769,6 +787,9 @@ final class LumenPlaybackEngine: ObservableObject {
         resumeTargetSecond = 0
         bootRecoveryCount = 0
         blackFrameRecoveries = 0
+        pageGesturesAlive = false
+        scrubBaseTime = 0
+        lastScrubSendAt = .distantPast
         cancelPlaybackSupervision()
         needsUserPlayTap = false
         bootstrappedCurrentVideo = false
@@ -917,6 +938,62 @@ final class LumenPlaybackEngine: ObservableObject {
                 mode = .expanded
             }
             LumenDiag.log("PiP closed by user (X)")
+        }
+    }
+
+    // MARK: - In-Page Gesture Layer (Gesture Shield → Native Actions)
+
+    /// Translates the JS gesture shield into native actions. Always called on the main thread
+    /// (the WKScriptMessageHandler hop already dispatches there).
+    private func handlePageGesture(_ action: String, _ value: Double) {
+        guard isVisible else { return }
+        if !pageGesturesAlive {
+            pageGesturesAlive = true
+            LumenDiag.log("page gestures alive")
+        }
+        switch action {
+        case "tap":
+            onToggleControls?()
+        case "doubleTapLeft":
+            skip(by: -10)
+            onSeekRipple?("-10s")
+        case "doubleTapRight":
+            skip(by: 10)
+            onSeekRipple?("+10s")
+        case "scrub":
+            if scrubBaseTime <= 0 { scrubBaseTime = max(clock.currentTime, 0) }
+            let total = max(clock.duration, 1)
+            let target = max(0, min(total, scrubBaseTime + value * total * 0.75))
+            let now = Date()
+            if now.timeIntervalSince(lastScrubSendAt) >= 0.05 {
+                lastScrubSendAt = now
+                clock.currentTime = target
+                embedEngine.seekTo(target, allowSeekAhead: true)
+            }
+        case "scrubEnd":
+            scrubBaseTime = 0
+            lastScrubSendAt = .distantPast
+            saveCurrentHistory(force: true)
+        case "swipeUp":
+            enterFullscreen()
+        case "swipeDown":
+            handleSwipeDownGesture()
+        default:
+            break
+        }
+    }
+
+    /// Swipe down = the natural "minimize" gesture, and the ONLY place where real user activation
+    /// exists for WebKit PiP. PiP first, in-app mini player as a guaranteed fallback.
+    private func handleSwipeDownGesture() {
+        if mode == .fullscreen { exitFullscreen() }
+        startCompactPiP()
+        // Give WebKit + our verification chain (~1.05 s) time to confirm PiP before falling back.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let self = self else { return }
+            if !self.isPiPActive && self.mode != .mini && self.mode != .hidden && self.mode != .pip {
+                self.minimizeToMini()
+            }
         }
     }
 
@@ -1105,6 +1182,10 @@ final class LumenPlaybackEngine: ObservableObject {
             guard let self = self else { return }
             LumenDiag.log("pip failed reason=\(reason)")
             self.failPiPEntry()
+        }
+
+        embedEngine.onGesture = { [weak self] action, value in
+            self?.handlePageGesture(action, value)
         }
 
         embedEngine.onDebugLog = { msg in

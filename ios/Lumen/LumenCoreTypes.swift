@@ -548,6 +548,7 @@ enum LumenEmbedConfig {
             playerBound = true;
 
             try {
+              installGestureShield();
               if (typeof mp.addEventListener === 'function') {
                 mp.addEventListener('onStateChange', function(st) {
                   if (st === 1) {
@@ -581,6 +582,11 @@ enum LumenEmbedConfig {
             if (!playerBound) tryBindPlayer();
             emitTelemetry();
           }, 250);
+
+          // Retry the gesture shield on its own cadence: <body> may not exist when the bridge is injected.
+          setInterval(function() {
+            installGestureShield();
+          }, 500);
 
           // --- Deterministic Native -> Direct Embed Player Commands ---
           window.__lumenLoadVideo = function(vid, startSec, qToken, qHeight, rate) {
@@ -732,6 +738,84 @@ enum LumenEmbedConfig {
               armed: !!window.__lumenPiPArmed, hotspot: !!document.getElementById('lumen-pip-hotspot')
             });
           };
+
+          // In-page gesture shield: a transparent layer that turns raw touches into native gestures and
+          // is the ONLY place with real user activation for WebKit PiP (swipe down). Its z-index sits
+          // one step below the PiP hotspot so the PiP button keeps full priority.
+          function installGestureShield() {
+            try {
+              if (document.getElementById('lumen-gesture-shield')) return;
+              const el = document.createElement('div');
+              el.id = 'lumen-gesture-shield';
+              el.style.cssText = 'position:fixed !important;left:0 !important;top:0 !important;width:100% !important;height:100% !important;'
+                + 'background:transparent !important;border:0 !important;outline:0 !important;'
+                + 'z-index:2147483600 !important;pointer-events:auto !important;'
+                + 'touch-action:none !important;-webkit-tap-highlight-color:transparent !important;'
+                + '-webkit-user-select:none !important;user-select:none !important;';
+              let active = false, startX = 0, startY = 0, startAt = 0, moved = false;
+              let panActive = false, panOrient = 0, lastTapAt = 0, lastTapX = 0, scrubbing = false;
+              const W = function() { return Math.max(1, window.innerWidth || 375); };
+
+              el.addEventListener('touchstart', function(e) {
+                if (e.touches.length !== 1) { active = false; return; }
+                active = true; moved = false; panActive = false; panOrient = 0; scrubbing = false;
+                startX = e.touches[0].clientX; startY = e.touches[0].clientY; startAt = Date.now();
+              }, { passive: true });
+
+              el.addEventListener('touchmove', function(e) {
+                if (!active || e.touches.length !== 1) return;
+                const dx = e.touches[0].clientX - startX;
+                const dy = e.touches[0].clientY - startY;
+                if (!panActive && (Math.abs(dx) > 14 || Math.abs(dy) > 14)) {
+                  panActive = true;
+                  panOrient = (Math.abs(dx) > Math.abs(dy)) ? 1 : -1;
+                }
+                if (panActive && panOrient === 1) {
+                  scrubbing = true;
+                  moved = true;
+                  post({ type: 'gesture', action: 'scrub', value: Math.max(-1, Math.min(1, dx / W())) });
+                } else if (panActive) {
+                  moved = true;
+                }
+              }, { passive: true });
+
+              el.addEventListener('touchend', function(e) {
+                if (!active) return;
+                active = false;
+                const t = (e.changedTouches && e.changedTouches[0]) || null;
+                const dx = t ? (t.clientX - startX) : 0;
+                const dy = t ? (t.clientY - startY) : 0;
+                const dt = Date.now() - startAt;
+                if (scrubbing) { post({ type: 'gesture', action: 'scrubEnd', value: 0 }); return; }
+                if (!panActive && !moved) {
+                  const now = Date.now();
+                  if (now - lastTapAt < 300) {
+                    lastTapAt = 0;
+                    post({ type: 'gesture', action: (lastTapX < W() * 0.5) ? 'doubleTapLeft' : 'doubleTapRight', value: 0 });
+                    return;
+                  }
+                  lastTapAt = now;
+                  lastTapX = t ? t.clientX : 0;
+                  post({ type: 'gesture', action: 'tap', value: 0 });
+                  return;
+                }
+                if (panOrient === -1 && dt < 800) {
+                  if (dy > 70) {
+                    // REAL user activation lives here: run PiP synchronously in the touchend handler.
+                    post({ type: 'gesture', action: 'swipeDown', value: 0 });
+                    performPiP();
+                    return;
+                  }
+                  if (dy < -70) {
+                    post({ type: 'gesture', action: 'swipeUp', value: 0 });
+                    return;
+                  }
+                }
+              }, { passive: false });
+
+              (document.body || document.documentElement).appendChild(el);
+            } catch (e) {}
+          }
 
           window.__lumenExitPiP = function() {
             const v = getMainVideo();

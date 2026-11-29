@@ -63,6 +63,8 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     var onQualityReport: ((LumenQualityReport) -> Void)?
     var onPiPStateChanged: ((String, Bool) -> Void)?
     var onPiPFailed: ((String) -> Void)?
+    /// In-page gesture shield events: (action, value) — delivered on the main thread.
+    var onGesture: ((String, Double) -> Void)?
     var onError: ((Int, String) -> Void)?
     var onEmbedBlocked: ((String, String) -> Void)?
     var onWebContentTerminated: (() -> Void)?
@@ -511,6 +513,11 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
                 let reason = (body["reason"] as? String) ?? "unknown"
                 LumenDiag.log("pipFailed \(reason)")
                 self.onPiPFailed?(reason)
+
+            case "gesture":
+                let action = (body["action"] as? String) ?? ""
+                let value = Self.doubleValue(body["value"])
+                if !action.isEmpty { self.onGesture?(action, value) }
 
             case "blackFrame":
                 let msg = (body["msg"] as? String) ?? ""
