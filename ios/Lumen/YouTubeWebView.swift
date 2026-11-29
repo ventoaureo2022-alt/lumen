@@ -105,17 +105,13 @@ final class LumenWebModel: ObservableObject {
     private var engineCancellable: AnyCancellable?
     private var lastSafeBottom: CGFloat = -1
     private var lastDockInset: CGFloat = -1
-    /// One-shot guard so the "sign in to see real subscriptions" hint is not repeated all session.
-    private var didWarnAboutSignIn = false
 
     /// True when a native local tab (Suscripciones / Biblioteca) is displayed instead of browse WebView.
-    /// Biblioteca (perfil) is ALWAYS native: the local history always works, while the web library needs
-    /// a Google session that Google often blocks inside apps.
+    /// Both are ALWAYS native: they work without any Google session (local history + local RSS feed),
+    /// while the web pages need a session Google often blocks inside apps.
     var showsNativeLocalTab: Bool {
         guard !engine.showsExpandedSurface, isRootTabRoute else { return false }
-        if activeTab == .profile { return true }
-        if isSignedIn { return false }
-        return activeTab == .subscriptions
+        return activeTab == .profile || activeTab == .subscriptions
     }
 
     init() {
@@ -345,20 +341,12 @@ final class LumenWebModel: ObservableObject {
             engine.minimizeToMini()
         }
 
-        // Biblioteca (perfil) always shows the native local history: it works without any account and
-        // is what "Historial guardado" promises. The web library needs a Google session Google rarely
-        // allows inside apps, so it is never the primary path.
-        if tab == .profile { return }
-        // Suscripciones: native local feed while signed out; the genuine route once a session exists.
-        if tab == .subscriptions {
-            if !isSignedIn {
-                localStore.refreshSubscriptionFeed()
-                if !didWarnAboutSignIn {
-                    didWarnAboutSignIn = true
-                    showToast("Inicia sesión en Ajustes → Cuenta de Google para ver tus suscripciones reales")
-                }
-                return
-            }
+        // Biblioteca y Suscripciones son SIEMPRE nativas locales: funcionan sin cuenta (el RSS de
+        // cada canal suscrito se carga sin login). La página web de YouTube exige una sesión que
+        // Google suele bloquear dentro de apps, así que nunca es el camino principal.
+        if tab == .profile || tab == .subscriptions {
+            if tab == .subscriptions { localStore.refreshSubscriptionFeed() }
+            return
         }
 
         let targetPath = tab.destinationPath

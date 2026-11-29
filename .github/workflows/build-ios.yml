@@ -208,7 +208,7 @@ jobs:
           plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
           plutil -extract UIBackgroundModes.0 raw -o - "$APP_DIR/Info.plist" | grep -qx audio
           plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleShortVersionString" => "5.1.0"'
-          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "56"'
+          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "57"'
 
       - name: Run 5-Point Instrumented [LUMEN_FINAL_CHECK] Suite on REAL WebKit WKWebView + LumenCoreTypes + LumenLocalStore
         run: |
