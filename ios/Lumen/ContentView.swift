@@ -207,6 +207,7 @@ struct ContentView: View {
             }
         }
         .statusBarHidden(engine.isFullscreen)
+        .onAppear { LumenPerf.markFirstFrame() }
         .sheet(isPresented: $model.showSettingsSheet) {
             SettingsSheet(model: model, localStore: localStore)
                 .presentationDetents([.medium, .large])

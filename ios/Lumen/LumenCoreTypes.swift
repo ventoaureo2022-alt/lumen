@@ -584,8 +584,13 @@ enum LumenEmbedConfig {
           }, 250);
 
           // Retry the gesture shield on its own cadence: <body> may not exist when the bridge is injected.
-          setInterval(function() {
+          // It clears itself as soon as the shield exists so the page keeps no permanent timer alive.
+          var shieldRetryTimer = setInterval(function() {
             installGestureShield();
+            if (document.getElementById('lumen-gesture-shield') && shieldRetryTimer) {
+              clearInterval(shieldRetryTimer);
+              shieldRetryTimer = null;
+            }
           }, 500);
 
           // --- Deterministic Native -> Direct Embed Player Commands ---

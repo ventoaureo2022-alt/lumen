@@ -76,6 +76,11 @@ struct LumenApp: App {
     @UIApplicationDelegateAdaptor(LumenAppDelegate.self) var appDelegate
 
     init() {
+        LumenCrashGuard.install()
+        if let previousCrash = LumenCrashGuard.harvestPreviousCrash() {
+            LumenDiag.log("PREVIOUS CRASH \(String(previousCrash.prefix(700)))")
+        }
+        LumenDiag.log(LumenCrashGuard.environmentSummary())
         LumenAudioSession.shared.configureIfNeeded()
         _ = LumenLocalStore.shared
         _ = LumenPlaybackEngine.shared
