@@ -400,23 +400,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
-    /// Installs/updates the invisible PiP hotspot inside the page. `rect` is in surfaceView (point) coordinates.
-    func installPiPHotspot(_ rect: CGRect) {
-        let left = Int(rect.minX.rounded())
-        let top = Int(rect.minY.rounded())
-        let w = Int(max(24, rect.width).rounded())
-        let h = Int(max(24, rect.height).rounded())
-        evaluate("window.__lumenInstallPiPHotspot && window.__lumenInstallPiPHotspot(\(left), \(top), \(w), \(h));")
-    }
-
-    func setPiPArmed(_ armed: Bool) {
-        evaluate("window.__lumenSetPiPArmed && window.__lumenSetPiPArmed(\(armed ? "true" : "false"));")
-    }
-
-    func removePiPHotspot() {
-        evaluate("window.__lumenRemovePiPHotspot && window.__lumenRemovePiPHotspot();")
-    }
-
     /// Forces a layout + tiny seek so WebKit re-attaches the video layer after a UIView reparent.
     func repaintAfterReparent() {
         webView.setNeedsLayout()
@@ -439,7 +422,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     func stopAndClear() {
         shouldAutoplay = false
         autoplayRetryTask?.cancel()
-        removePiPHotspot()
         pauseImmediate()
         activeVideoId = ""
     }

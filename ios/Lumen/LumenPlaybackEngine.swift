@@ -181,8 +181,6 @@ final class LumenPlaybackEngine: ObservableObject {
     private var surfaceClaimByOwner: [ObjectIdentifier: UInt64] = [:]
     private var needsRepaintAfterAttach = false
     private var blackFrameRecoveries = 0
-    private var lastPiPHotspotRect: CGRect?
-    private var lastPiPHotspotArmed = false
     /// "button" when the HUD icon started it, "gesture" when the in-page swipe did,
     /// "background" when the app left the foreground (iOS automatic PiP territory).
     private var piPRequestSource: String = "gesture"
@@ -928,23 +926,7 @@ final class LumenPlaybackEngine: ObservableObject {
         )
     }
 
-    // MARK: - Compact Picture-in-Picture (In-Page Gesture Hotspot) & Instant 'X' Close Audio Cutoff
-
-    /// Arms the invisible in-page PiP hotspot (34-40 pt square in player coordinates).
-    /// WebKit only honours PiP from a gesture inside the page (real user activation), never from JS calls.
-    func armPiPHotspot(_ rect: CGRect?, armed: Bool) {
-        guard isVisible, currentVideoId != nil, let rect = rect, rect.width > 8 else {
-            lastPiPHotspotRect = nil
-            lastPiPHotspotArmed = false
-            embedEngine.setPiPArmed(false)
-            embedEngine.removePiPHotspot()
-            return
-        }
-        lastPiPHotspotRect = rect
-        lastPiPHotspotArmed = armed
-        embedEngine.setPiPArmed(armed)
-        if armed { embedEngine.installPiPHotspot(rect) }
-    }
+    // MARK: - Compact Picture-in-Picture & Instant 'X' Close Audio Cutoff
 
     /// Requests PiP and verifies it. `fromPageGesture == true` means the page already called
     /// `webkitSetPresentationMode` inside a real touchend: re-requesting from native would be a
@@ -1151,11 +1133,6 @@ final class LumenPlaybackEngine: ObservableObject {
             self.lastProgressAt = Date()
             self.markPlayerBootstrapped()
             self.scheduleAutoplayProbe()
-            // A page (re)load wipes the in-page DOM hotspot: re-install it so the PiP button keeps working.
-            if let rect = self.lastPiPHotspotRect {
-                self.embedEngine.setPiPArmed(self.lastPiPHotspotArmed)
-                self.embedEngine.installPiPHotspot(rect)
-            }
         }
 
         engine.onStateChanged = { [weak self] state, _ in

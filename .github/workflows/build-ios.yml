@@ -208,7 +208,7 @@ jobs:
           plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
           plutil -extract UIBackgroundModes.0 raw -o - "$APP_DIR/Info.plist" | grep -qx audio
           plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleShortVersionString" => "5.1.0"'
-          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "49"'
+          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "50"'
 
       - name: Run 5-Point Instrumented [LUMEN_FINAL_CHECK] Suite on REAL WebKit WKWebView + LumenCoreTypes + LumenLocalStore
         run: |
@@ -670,7 +670,6 @@ jobs:
           // recovery verdict and honest quality probe inside the injected script.
           let bridgeScript = LumenEmbedConfig.buildEmbedBridgeScript(initialQuality: .p720, initialRate: 1.0, initialMuted: true)
           precondition(bridgeScript.contains("lumen-gesture-shield"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_GESTURE_SHIELD")
-          precondition(bridgeScript.contains("__lumenInstallPiPHotspot"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_PIP_HOTSPOT")
           precondition(bridgeScript.contains("__lumenRecoverBuffering"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_RECOVERY")
           precondition(bridgeScript.contains("__lumenNudgePlayback"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_NUDGE")
           precondition(bridgeScript.contains("speedBoost"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_HOLD_2X")

@@ -103,7 +103,6 @@ enum LumenEmbedConfig {
     static let embedReferer = "https://lumen-video.onrender.com/"
     static let compactPiPSize = CGSize(width: 160, height: 90)
     /// Compact PiP anchor is intentionally NOT used anymore (it leaked 160x90 layouts).
-    static let pipHotspotSide: CGFloat = 40
     static let watchdogBufferingThreshold: TimeInterval = 2.5
 
     static func sanitizeVideoId(_ raw: String) -> String {
@@ -795,9 +794,7 @@ enum LumenEmbedConfig {
               post({ type: 'pipFailed', reason: 'exception:' + (e && e.name ? e.name : 'unknown') });
             }
           }
-          window.__lumenPiPArmed = false;
           window.__lumenHoldPiP = false;
-          window.__lumenSetPiPArmed = function(v) { window.__lumenPiPArmed = !!v; };
           // ANTI-HIJACK: YouTube's web player reacts to `webkitpresentationmodechanged` and forces the
           // video back inline, which makes PiP flash and disappear. Report the change ourselves from a
           // window-capture listener (registered FIRST), then freeze the event so no page handler sees it,
@@ -834,7 +831,8 @@ enum LumenEmbedConfig {
               };
             }
           } catch (e) {}
-          // evaluateJavaScript carries no user activation: the real PiP trigger is the in-page hotspot gesture.
+          // evaluateJavaScript carries no user activation: the real PiP triggers are the in-page
+          // swipe-down gesture (gesture shield) and iOS automatic PiP on background.
           window.__lumenEnterPiP = function() { performPiP(); };
           // Called natively the instant the app leaves the foreground. WebKit only honours it when iOS
           // automatic PiP takes the video over; the verdict is logged in Diagnostics, never toasted.
@@ -844,43 +842,11 @@ enum LumenEmbedConfig {
             performPiP();
             return 'requested';
           };
-          window.__lumenInstallPiPHotspot = function(left, top, w, h) {
-            try {
-              var el = document.getElementById('lumen-pip-hotspot');
-              if (!el) {
-                el = document.createElement('div');
-                el.id = 'lumen-pip-hotspot';
-                el.setAttribute('role', 'button');
-                el.setAttribute('aria-label', 'Picture in Picture');
-                var handler = function(ev) {
-                  if (!window.__lumenPiPArmed) return;
-                  ev.preventDefault(); ev.stopPropagation();
-                  // The ONLY PiP request in the whole app: a real in-page gesture carries the
-                  // user activation WebKit requires. Native then verifies the result and falls
-                  // back to the mini player, so the tap can never be a no-op or a crash.
-                  performPiP();
-                  post({ type: 'gesture', action: 'pipTap', value: 0 });
-                };
-                el.addEventListener('touchend', handler, { passive: false });
-                el.addEventListener('click', handler);
-                (document.body || document.documentElement).appendChild(el);
-              }
-              el.style.cssText = 'position:fixed !important;left:' + Math.round(left) + 'px !important;' +
-                'top:' + Math.round(top) + 'px !important;width:' + Math.round(w) + 'px !important;' +
-                'height:' + Math.round(h) + 'px !important;background:transparent !important;border:0 !important;' +
-                'z-index:2147483647 !important;pointer-events:auto !important;' +
-                '-webkit-tap-highlight-color:transparent !important;';
-            } catch (e) {}
-          };
-          window.__lumenRemovePiPHotspot = function() {
-            try { var el = document.getElementById('lumen-pip-hotspot'); if (el && el.parentNode) el.parentNode.removeChild(el); } catch (e) {}
-          };
           window.__lumenPiPDiagnostics = function() {
             const v = getMainVideo();
             return JSON.stringify({
               hasVideo: !!v, supported: pipSupported(v), mode: pipMode(v),
-              hasBeenActive: navigator.userActivation ? !!navigator.userActivation.hasBeenActive : false,
-              armed: !!window.__lumenPiPArmed, hotspot: !!document.getElementById('lumen-pip-hotspot')
+              hasBeenActive: navigator.userActivation ? !!navigator.userActivation.hasBeenActive : false
             });
           };
 
