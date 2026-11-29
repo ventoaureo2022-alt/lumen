@@ -208,7 +208,7 @@ jobs:
           plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
           plutil -extract UIBackgroundModes.0 raw -o - "$APP_DIR/Info.plist" | grep -qx audio
           plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleShortVersionString" => "5.1.0"'
-          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "25"'
+          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "26"'
 
       - name: Run 5-Point Instrumented [LUMEN_FINAL_CHECK] Suite on REAL WebKit WKWebView + LumenCoreTypes + LumenLocalStore
         run: |
@@ -675,6 +675,31 @@ jobs:
           precondition(bridgeScript.contains("readObservedQuality"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_QUALITY_PROBE")
           print("[LUMEN_FINAL_CHECK] BRIDGE_CONTRACT=PASS")
 
+          // =========================================================================
+          // CHECK 6: In-page bridge liveness on a real WebKit page (gesture shield + PiP command +
+          // honest quality probe). A silent JS break here is what made PiP and gestures look dead.
+          // =========================================================================
+          let bridgeJS = "(function(){return JSON.stringify({shield:!!document.getElementById('lumen-gesture-shield'),enterPiP:typeof window.__lumenEnterPiP,probe:typeof window.__lumenQualityProbe,hold:window.__lumenHoldPiP===false});})()"
+          var bridgeInfo = ""
+          var bridgeOK = false
+          let bridgeDeadline = Date().addingTimeInterval(6.0)
+          while Date() < bridgeDeadline && !bridgeOK {
+              var bridgeResult: String? = nil
+              var bridgeDone = false
+              harness.webView.evaluateJavaScript(bridgeJS) { result, _ in
+                  bridgeResult = result as? String
+                  bridgeDone = true
+              }
+              while !bridgeDone && Date() < bridgeDeadline {
+                  RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+              }
+              bridgeInfo = bridgeResult ?? ""
+              bridgeOK = bridgeInfo.contains("\"shield\":true") && bridgeInfo.contains("\"enterPiP\":\"function\"") && bridgeInfo.contains("\"probe\":\"function\"")
+              if !bridgeOK { harness.pump(seconds: 0.3) }
+          }
+          print(String(format: "[LUMEN_FINAL_CHECK] 6/6 BRIDGE_LIVENESS: %@ %@", bridgeOK ? "PASS" : "FAIL", bridgeInfo))
+          if !bridgeOK { allPassed = false }
+
           precondition(allPassed, "[LUMEN_FINAL_CHECK] ONE_OR_MORE_CHECKS_FAILED")
           print("[LUMEN_FINAL_CHECK] ALL_5_EXIT_CRITERIA_PASSED=PASS")
           SWIFT
@@ -703,4 +728,4 @@ jobs:
           gh release delete v5.1-ios --yes || true
           gh release create v5.1-ios Lumen.ipa \
             --title "Lumen iOS v5.1 — Fallos reales en dispositivo corregidos (PiP, pantalla completa, background)" \
-            --notes "Lumen iOS v5.1 (build 25), sobre v5.0: corrección de los 6 fallos que solo aparecen en iPhone físico. PiP: el gesto se ejecuta ahora DENTRO de la página (hotspot DOM con user activation real) porque evaluateJavaScript no transporta activación y WebKit rechazaba el PiP en silencio; se elimina el ancla 160x90 que dejaba el vídeo diminuto en una pantalla negra y se verifica webkitPresentationMode antes de cantar victoria. Pantalla completa: reparentado con claim de propiedad, frame nunca 0x0 y repintado del layer de vídeo al entrar/salir. Watchdog: ya no recarga el embed a los ~6 s de bloquear la pantalla (era la causa de los cortes), con periodo de gracia tras volver a primer plano, detección de WebContent terminado y reanudación en el segundo exacto. Calidad: la píldora muestra la resolución REAL del decoder (Auto cuando iOS decide), sin promesas falsas ni seeks que rebufferizan. Errores de embed: clasificación explícita con aviso nativo, botón Reintentar y Abrir en Safari; se elimina la tercera página de YouTube del fallback. Navegador: deja de bloquear la atestación api/stats/atr (causa de 'Sign in to confirm you are not a bot'). Diagnóstico copiable desde Ajustes. Supervision de arranque: aviso nativo con Reintentar si el reproductor no esta listo en 14 s, y boton Toca para reproducir si WebKit rechaza el autoplay. Gestos: desliza hacia abajo para PiP automatico (o mini reproductor), hacia arriba para pantalla completa, doble toque para +-10 s y arrastre horizontal para buscar; el HUD nativo queda fijo hasta que la pagina demuestra que entrega gestos. Estabilidad: se elimina la peticion de PiP duplicada (una por cada toque) que cerraba la app; ahora el PiP se pide UNA sola vez desde el gesto en la pagina y solo si el video esta reproduciendo y lo soporta. Cuenta: inicio de sesion real de Google dentro de la app (cookie jar compartido con el navegador) - al entrar se cargan tus suscripciones, historial y recomendaciones de tu cuenta; pestanas Suscripciones y Biblioteca pasan a la web personalizada y se puede cerrar sesion desde Ajustes. Robustez: captura de excepciones nativas con resumen en Diagnostico al siguiente arranque (si algo cierra la app, sabremos por que), huella del dispositivo (modelo, iOS, pantalla, safe insets, memoria) y marca de tiempo del primer frame para medir arranque. Correccion de arranque: el tap del video ya no muta estado observado desde WebKit."
+            --notes "Lumen iOS v5.1 (build 26), sobre v5.0: corrección de los 6 fallos que solo aparecen en iPhone físico. PiP: el gesto se ejecuta ahora DENTRO de la página (hotspot DOM con user activation real) porque evaluateJavaScript no transporta activación y WebKit rechazaba el PiP en silencio; se elimina el ancla 160x90 que dejaba el vídeo diminuto en una pantalla negra y se verifica webkitPresentationMode antes de cantar victoria. Pantalla completa: reparentado con claim de propiedad, frame nunca 0x0 y repintado del layer de vídeo al entrar/salir. Watchdog: ya no recarga el embed a los ~6 s de bloquear la pantalla (era la causa de los cortes), con periodo de gracia tras volver a primer plano, detección de WebContent terminado y reanudación en el segundo exacto. Calidad: la píldora muestra la resolución REAL del decoder (Auto cuando iOS decide), sin promesas falsas ni seeks que rebufferizan. Errores de embed: clasificación explícita con aviso nativo, botón Reintentar y Abrir en Safari; se elimina la tercera página de YouTube del fallback. Navegador: deja de bloquear la atestación api/stats/atr (causa de 'Sign in to confirm you are not a bot'). Diagnóstico copiable desde Ajustes. Supervision de arranque: aviso nativo con Reintentar si el reproductor no esta listo en 14 s, y boton Toca para reproducir si WebKit rechaza el autoplay. Gestos: desliza hacia abajo para PiP automatico (o mini reproductor), hacia arriba para pantalla completa, doble toque para +-10 s y arrastre horizontal para buscar; el HUD nativo queda fijo hasta que la pagina demuestra que entrega gestos. Estabilidad: se elimina la peticion de PiP duplicada (una por cada toque) que cerraba la app; ahora el PiP se pide UNA sola vez desde el gesto en la pagina y solo si el video esta reproduciendo y lo soporta. Cuenta: inicio de sesion real de Google dentro de la app (cookie jar compartido con el navegador) - al entrar se cargan tus suscripciones, historial y recomendaciones de tu cuenta; pestanas Suscripciones y Biblioteca pasan a la web personalizada y se puede cerrar sesion desde Ajustes. Robustez: captura de excepciones nativas con resumen en Diagnostico al siguiente arranque (si algo cierra la app, sabremos por que), huella del dispositivo (modelo, iOS, pantalla, safe insets, memoria) y marca de tiempo del primer frame para medir arranque. Correccion de arranque: el tap del video ya no muta estado observado desde WebKit. CI: nuevo check 6/6 que verifica sobre WebKit real que el escudo de gestos, el comando de PiP y la sonda de calidad existen en la pagina inyectada."
