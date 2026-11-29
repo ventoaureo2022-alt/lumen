@@ -62,8 +62,8 @@ struct LumenApp: App {
 
     init() {
         LumenAudioSession.shared.configureIfNeeded()
+        _ = LumenLocalStore.shared
         _ = LumenPlaybackEngine.shared
-        LumenStreamResolver.prewarm()
     }
 
     var body: some Scene {

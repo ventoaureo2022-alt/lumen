@@ -21,6 +21,7 @@ private enum WindowSafeInsets {
 struct ContentView: View {
     @StateObject private var model = LumenWebModel()
     @ObservedObject private var engine = LumenPlaybackEngine.shared
+    @ObservedObject private var localStore = LumenLocalStore.shared
     @FocusState private var searchFieldFocused: Bool
     @Namespace private var dockNamespace
 
@@ -69,12 +70,47 @@ struct ContentView: View {
                 let totalBottomWebInset: CGFloat = (showDock ? dockTotalOffset : 0) + (isMini ? (miniHeight + 10) : 0)
 
                 ZStack(alignment: .top) {
-                    // 1. WebView (Feed / Full Video Detail strictly below Safe Area + TopBar/Inline Player / Shorts)
+                    // 1. WebView (Feed / Search / Full Video Detail below Safe Area + TopBar/Inline Player / Shorts)
                     YouTubeWebView(model: model)
                         .padding(.top, webTopInset)
                         .clipped()
+                        .opacity(model.showsNativeLocalTab ? 0 : 1)
+                        .allowsHitTesting(!model.showsNativeLocalTab)
 
-                    // 2. Native Apple Liquid Glass Lumen Top Header (strictly below Dynamic Island!)
+                    // 1B. 100% Native Local Suscripciones & Biblioteca Views (Zero Google OAuth Login!)
+                    if model.showsNativeLocalTab {
+                        Group {
+                            if model.activeTab == .subscriptions {
+                                LumenSubscriptionsView(
+                                    store: localStore,
+                                    model: model,
+                                    bottomInset: totalBottomWebInset
+                                )
+                            } else {
+                                LumenLibraryView(
+                                    store: localStore,
+                                    model: model,
+                                    bottomInset: totalBottomWebInset
+                                )
+                            }
+                        }
+                        .padding(.top, topBarHeight)
+                        .zIndex(20)
+                    }
+
+                    // 2. Global Left-Edge Swipe-Back Detector (Works on Native Tabs, Search & Detail!)
+                    if !isExpandedSurface && (model.showsNativeLocalTab || model.isSearchActive) {
+                        HStack(spacing: 0) {
+                            LumenEdgeBackDetector {
+                                model.goBack()
+                            }
+                            .frame(width: 24)
+                            Spacer(minLength: 0)
+                        }
+                        .zIndex(35)
+                    }
+
+                    // 3. Native Apple Liquid Glass Lumen Top Header (strictly below Dynamic Island!)
                     if showTopBar {
                         VStack(spacing: 0) {
                             lumenTopBar(height: topBarHeight, isCompact: isCompactWidth)
@@ -85,15 +121,16 @@ struct ContentView: View {
                         .zIndex(40)
                     }
 
-                    // 3. Portrait / Mini LumenCustomPlayer (Strictly below Safe Area in Expanded!)
+                    // 4. Portrait / Mini LumenPlayerView (Strictly below Safe Area in Expanded!)
                     if engine.isVisible && !isFullscreen && (!model.isShortsRoute || isExpandedSurface) {
                         VStack(spacing: 0) {
                             if isMini {
                                 Spacer(minLength: 0)
                             }
-                            LumenCustomPlayer(
+                            LumenPlayerView(
                                 model: model,
                                 engine: engine,
+                                localStore: localStore,
                                 containerSize: CGSize(width: safeW, height: safeH),
                                 fullscreenSafeInsets: safeGeo.safeAreaInsets,
                                 inlineHeight: inlineHeight,
@@ -107,7 +144,7 @@ struct ContentView: View {
                         .zIndex(50)
                     }
 
-                    // 4. Native Apple Liquid Glass Floating Bottom Dock
+                    // 5. Native Apple Liquid Glass Floating Bottom Dock
                     if showDock {
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
@@ -121,7 +158,7 @@ struct ContentView: View {
                         .zIndex(45)
                     }
 
-                    // 5. Liquid Glass Toast (Portrait)
+                    // 6. Liquid Glass Toast (Portrait)
                     if !isFullscreen, let toast = model.toastMessage {
                         toastPill(toast)
                             .padding(.top, showTopBar ? topBarHeight + 8 : 10)
@@ -146,9 +183,10 @@ struct ContentView: View {
                 GeometryReader { fsGeo in
                     ZStack(alignment: .top) {
                         Color.black
-                        LumenCustomPlayer(
+                        LumenPlayerView(
                             model: model,
                             engine: engine,
+                            localStore: localStore,
                             containerSize: fsGeo.size,
                             fullscreenSafeInsets: WindowSafeInsets.current(),
                             inlineHeight: fsGeo.size.height,
@@ -168,7 +206,7 @@ struct ContentView: View {
         }
         .statusBarHidden(engine.isFullscreen)
         .sheet(isPresented: $model.showSettingsSheet) {
-            SettingsSheet(model: model)
+            SettingsSheet(model: model, localStore: localStore)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -460,6 +498,7 @@ struct LumenPrismMark: View {
 
 struct SettingsSheet: View {
     @ObservedObject var model: LumenWebModel
+    @ObservedObject var localStore: LumenLocalStore
     @Environment(\.dismiss) private var dismiss
 
     private let speeds: [Double] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
@@ -467,8 +506,8 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Calidad y rendimiento (H.264 / HEVC)") {
-                    Picker("Calidad por defecto", selection: Binding(
+                Section("Calidad de vídeo (arranque en 720p)") {
+                    Picker("Calidad preferida", selection: Binding(
                         get: { model.preferredQuality },
                         set: { model.preferredQuality = $0 }
                     )) {
@@ -477,16 +516,16 @@ struct SettingsSheet: View {
                     .pickerStyle(.navigationLink)
                 }
 
-                Section("Reproducción y PiP") {
-                    Toggle("PiP automático al salir de la app", isOn: $model.autoPiPEnabled)
+                Section("Reproducción, Segundo Plano y PiP") {
+                    Toggle("PiP compacto automático al salir", isOn: $model.autoPiPEnabled)
                         .onChange(of: model.autoPiPEnabled) { _ in model.syncConfig() }
 
                     Toggle("Audio con pantalla bloqueada", isOn: $model.backgroundAudioEnabled)
                         .onChange(of: model.backgroundAudioEnabled) { _ in model.syncConfig() }
                 }
 
-                Section("Bloqueo de anuncios") {
-                    Toggle("Bloqueador de anuncios y rastreadores", isOn: $model.adBlockEnabled)
+                Section("Bloqueo de anuncios y privacidad") {
+                    Toggle("Bloqueador nativo WKContentRuleList", isOn: $model.adBlockEnabled)
                         .onChange(of: model.adBlockEnabled) { _ in
                             model.syncConfig()
                             model.reload()
@@ -515,6 +554,27 @@ struct SettingsSheet: View {
                     }
                 }
 
+                Section("Biblioteca local (sin login de Google)") {
+                    HStack {
+                        Text("Historial guardado")
+                        Spacer()
+                        Text("\(localStore.history.count) vídeos").foregroundColor(.secondary)
+                    }
+                    HStack {
+                        Text("Canales suscritos")
+                        Spacer()
+                        Text("\(localStore.subscriptions.count) canales").foregroundColor(.secondary)
+                    }
+                    Button {
+                        if let json = localStore.exportJSONString() {
+                            UIPasteboard.general.string = json
+                            model.showToast("Copia JSON copiada al portapapeles")
+                        }
+                    } label: {
+                        Label("Copiar copia de seguridad (JSON)", systemImage: "doc.on.doc")
+                    }
+                }
+
                 Section {
                     Button {
                         model.reload()
@@ -527,10 +587,10 @@ struct SettingsSheet: View {
                         model.clearCacheAndReload()
                         dismiss()
                     } label: {
-                        Label("Limpiar caché (mantiene tu cuenta)", systemImage: "trash")
+                        Label("Limpiar caché web", systemImage: "trash")
                     }
                 } footer: {
-                    Text("Lumen iOS v4.0 • LumenPlaybackEngine + LumenCustomPlayer")
+                    Text("Lumen iOS v5.0 • LumenEmbedEngine + Biblioteca Local")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 6)
                 }

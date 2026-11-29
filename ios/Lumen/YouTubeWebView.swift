@@ -18,7 +18,7 @@ enum LumenTab: String, CaseIterable, Identifiable {
         case .home: return "Inicio"
         case .shorts: return "Shorts"
         case .subscriptions: return "Suscripciones"
-        case .profile: return "Perfil"
+        case .profile: return "Biblioteca"
         }
     }
 
@@ -27,7 +27,7 @@ enum LumenTab: String, CaseIterable, Identifiable {
         case .home: return "house"
         case .shorts: return "play.square.stack"
         case .subscriptions: return "rectangle.stack.badge.play"
-        case .profile: return "person.crop.circle"
+        case .profile: return "clock.arrow.circlepath"
         }
     }
 
@@ -36,7 +36,7 @@ enum LumenTab: String, CaseIterable, Identifiable {
         case .home: return "house.fill"
         case .shorts: return "play.square.stack.fill"
         case .subscriptions: return "rectangle.stack.badge.play.fill"
-        case .profile: return "person.crop.circle.fill"
+        case .profile: return "clock.arrow.circlepath"
         }
     }
 
@@ -60,7 +60,7 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-// MARK: - Lumen Web & App State Model
+// MARK: - Lumen Browse & Navigation Coordinator (Strictly Decoupled from Playback Engine)
 
 final class LumenWebModel: ObservableObject {
     @Published var activeTab: LumenTab = .home
@@ -92,6 +92,7 @@ final class LumenWebModel: ObservableObject {
     }
 
     let engine = LumenPlaybackEngine.shared
+    let localStore = LumenLocalStore.shared
     weak var webView: WKWebView?
 
     private var sleepTimer: Timer?
@@ -100,6 +101,11 @@ final class LumenWebModel: ObservableObject {
     private var engineCancellable: AnyCancellable?
     private var lastSafeBottom: CGFloat = -1
     private var lastDockInset: CGFloat = -1
+
+    /// True when a native local tab (Suscripciones / Biblioteca) is displayed instead of browse WebView
+    var showsNativeLocalTab: Bool {
+        !engine.showsExpandedSurface && (activeTab == .subscriptions || activeTab == .profile) && isRootTabRoute
+    }
 
     init() {
         let initialQuality = LumenQuality(rawValue: preferredQualityRaw) ?? .p720
@@ -118,6 +124,7 @@ final class LumenWebModel: ObservableObject {
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
+
         engine.onToast = { [weak self] msg in
             self?.showToast(msg)
         }
@@ -127,14 +134,6 @@ final class LumenWebModel: ObservableObject {
         engine.onPlaybackStateChanged = { [weak self] _ in
             guard let self = self else { return }
             self.syncWebAudioGuard(expandedActive: self.engine.showsExpandedSurface)
-        }
-        engine.onHistoryPing = { [weak self] videoId, currentTime, duration, isInitial in
-            self?.reportHistoryToWebView(
-                videoId: videoId,
-                currentTime: currentTime,
-                duration: duration,
-                isInitial: isInitial
-            )
         }
         engine.onPiPClosedPauseWebView = { [weak self] in
             self?.pauseAllWebMedia()
@@ -203,24 +202,6 @@ final class LumenWebModel: ObservableObject {
         }
     }
 
-    private func reportHistoryToWebView(videoId: String, currentTime: Double, duration: Double, isInitial: Bool) {
-        let safeTitle = jsonEscaped(engine.currentTitle)
-        let safeAuthor = jsonEscaped(engine.currentAuthor)
-        let js = """
-        window.__lumenReportHistory && window.__lumenReportHistory(
-          \(jsonEscaped(videoId)),
-          \(String(format: "%.2f", currentTime)),
-          \(String(format: "%.2f", duration)),
-          \(isInitial ? "true" : "false"),
-          \(safeTitle),
-          \(safeAuthor)
-        );
-        """
-        DispatchQueue.main.async {
-            self.webView?.evaluateJavaScript(js, completionHandler: nil)
-        }
-    }
-
     private func jsonEscaped(_ value: String) -> String {
         if let data = try? JSONSerialization.data(withJSONObject: [value]),
            let arrStr = String(data: data, encoding: .utf8),
@@ -230,7 +211,32 @@ final class LumenWebModel: ObservableObject {
         return "\"\""
     }
 
-    // MARK: - Video Detail Synchronization (Guarantees Restoring from Mini/PiP/Fullscreen Opens Full Video Detail)
+    // MARK: - Open Video From Local History / RSS Subscriptions (Full Video Detail + Instant 720p Playback)
+
+    func openLocalVideo(
+        videoId: String,
+        title: String,
+        channelName: String,
+        channelId: String,
+        startAt: Double? = nil
+    ) {
+        isShortsRoute = false
+        isRootTabRoute = false
+        engine.openVideo(
+            videoId: videoId,
+            title: title,
+            author: channelName,
+            channelId: channelId,
+            startAt: startAt,
+            autoPiP: autoPiPEnabled,
+            sponsorBlock: sponsorBlockEnabled,
+            playbackRate: playbackRate,
+            preferredQuality: preferredQuality
+        )
+        ensureWatchDetailPageLoaded(for: videoId)
+    }
+
+    // MARK: - Video Detail Synchronization (Restoring from Mini / PiP ALWAYS Opens Full Video Detail)
 
     func ensureWatchDetailPageLoaded(for videoId: String) {
         isShortsRoute = false
@@ -242,12 +248,10 @@ final class LumenWebModel: ObservableObject {
            let comps = URLComponents(url: currentURL, resolvingAgainstBaseURL: false),
            comps.path == "/watch",
            comps.queryItems?.first(where: { $0.name == "v" })?.value == videoId {
-            // Already on exact watch detail route — ensure scroll is cleanly at top of metadata
             webView?.evaluateJavaScript("window.scrollTo({ top: 0, behavior: 'instant' });", completionHandler: nil)
             return
         }
 
-        // Navigate WebView directly to the full video detail page (title, channel, subscribe, comments, related)
         let js = """
         (function() {
           var vid = \(jsonEscaped(videoId));
@@ -285,6 +289,12 @@ final class LumenWebModel: ObservableObject {
         engine.minimizeToMini()
         isShortsRoute = false
 
+        if activeTab == .subscriptions || activeTab == .profile {
+            isRootTabRoute = true
+            syncWebAudioGuard(expandedActive: false)
+            return
+        }
+
         let js = """
         (function() {
           if (location.pathname === '/watch') {
@@ -315,6 +325,14 @@ final class LumenWebModel: ObservableObject {
             handleEnterShorts()
         } else if engine.showsExpandedSurface {
             engine.minimizeToMini()
+        }
+
+        // Suscripciones & Biblioteca are 100% native local SwiftUI views (no Google OAuth required!)
+        if tab == .subscriptions || tab == .profile {
+            if tab == .subscriptions {
+                localStore.refreshSubscriptionFeed()
+            }
+            return
         }
 
         let targetPath = tab.destinationPath
@@ -365,6 +383,7 @@ final class LumenWebModel: ObservableObject {
         searchQuery = trimmed
         isSearchActive = false
         searchSuggestions = []
+        activeTab = .home
         isRootTabRoute = false
         isShortsRoute = false
         if engine.showsExpandedSurface {
@@ -378,11 +397,15 @@ final class LumenWebModel: ObservableObject {
 
     func handleRouteChanged(tab: String, isShorts: Bool, isWatch: Bool, path: String) {
         isShortsRoute = isShorts
-        if let mapped = LumenTab(rawValue: tab) {
-            activeTab = mapped
-            isRootTabRoute = !isWatch
-        } else {
+        if isWatch {
             isRootTabRoute = false
+        } else if activeTab == .home || activeTab == .shorts {
+            if let mapped = LumenTab(rawValue: tab) {
+                activeTab = mapped
+                isRootTabRoute = true
+            } else {
+                isRootTabRoute = false
+            }
         }
         lastSafeBottom = -1
     }
@@ -433,7 +456,11 @@ final class LumenWebModel: ObservableObject {
     }
 
     func reload() {
-        webView?.reload()
+        if activeTab == .subscriptions {
+            localStore.refreshSubscriptionFeed()
+        } else {
+            webView?.reload()
+        }
     }
 
     func goBack() {
@@ -448,6 +475,10 @@ final class LumenWebModel: ObservableObject {
         }
         if engine.isExpanded {
             minimizeToBrowse()
+            return
+        }
+        if activeTab == .subscriptions || activeTab == .profile {
+            selectTab(.home)
             return
         }
         if webView?.canGoBack == true {
@@ -486,14 +517,14 @@ final class LumenWebModel: ObservableObject {
         let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
         WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
             DispatchQueue.main.async {
-                self.showToast("Caché limpiada")
+                self.showToast("Caché limpiada (historial y suscripciones conservados)")
                 self.webView?.reload()
             }
         }
     }
 }
 
-// MARK: - WKWebView Wrapper
+// MARK: - WKWebView Wrapper (Browse Feed / Search / Shorts / Watch Detail Below Player)
 
 struct YouTubeWebView: UIViewRepresentable {
     @ObservedObject var model: LumenWebModel
@@ -545,7 +576,7 @@ struct YouTubeWebView: UIViewRepresentable {
 
         model.webView = webView
 
-        let ruleId = "LumenYouTubeAdBlockerV6"
+        let ruleId = "LumenBrowseAdBlockerV7"
         let loadHome: (WKContentRuleList?) -> Void = { ruleList in
             DispatchQueue.main.async {
                 if let ruleList = ruleList, self.model.adBlockEnabled {
@@ -557,7 +588,6 @@ struct YouTubeWebView: UIViewRepresentable {
             }
         }
 
-        // Instant cached lookup (<2ms) on warm launches; compile only on first run!
         WKContentRuleListStore.default().lookUpContentRuleList(forIdentifier: ruleId) { cachedList, _ in
             if let cachedList = cachedList {
                 loadHome(cachedList)
@@ -603,30 +633,60 @@ struct YouTubeWebView: UIViewRepresentable {
                     let isWatch = body["isWatch"] as? Bool ?? false
                     let path = body["path"] as? String ?? ""
                     self.model.handleRouteChanged(tab: tab, isShorts: isShorts, isWatch: isWatch, path: path)
+
                 case "watchVideo":
                     if let vid = body["videoId"] as? String {
                         self.model.handleWatchVideo(vid)
                     }
+
+                case "videoMetadata":
+                    if let vid = body["videoId"] as? String {
+                        self.model.engine.updateVideoMetadata(
+                            videoId: vid,
+                            title: body["title"] as? String,
+                            channelName: body["channelName"] as? String,
+                            channelId: body["channelId"] as? String,
+                            channelHandle: body["channelHandle"] as? String,
+                            avatarURL: body["avatarURL"] as? String
+                        )
+                    }
+
+                case "localSubscribe":
+                    let channelId = (body["channelId"] as? String) ?? ""
+                    let channelName = (body["channelName"] as? String) ?? ""
+                    let handle = (body["channelHandle"] as? String) ?? ""
+                    let avatar = (body["avatarURL"] as? String) ?? ""
+                    if !channelName.isEmpty {
+                        let added = self.model.localStore.toggleSubscription(
+                            channelId: channelId,
+                            channelName: channelName,
+                            channelHandle: handle,
+                            avatarURLString: avatar
+                        )
+                        self.model.showToast(added ? "Suscrito a \(channelName) en Lumen" : "Suscripción eliminada")
+                    }
+
                 case "leaveWatch":
                     self.model.handleLeaveWatch()
+
                 case "enterShorts":
                     self.model.handleEnterShorts()
+
                 case "openSettings":
                     self.model.showSettingsSheet = true
+
                 case "seek":
                     if let sec = body["seconds"] as? Double {
                         self.model.engine.seek(to: sec)
                     } else if let secInt = body["seconds"] as? Int {
                         self.model.engine.seek(to: Double(secInt))
                     }
-                case "webActualQuality":
-                    if let label = body["label"] as? String {
-                        self.model.engine.syncWebFallbackBadge(label)
-                    }
+
                 case "toast":
                     if let msg = body["message"] as? String {
                         self.model.showToast(msg)
                     }
+
                 default:
                     break
                 }

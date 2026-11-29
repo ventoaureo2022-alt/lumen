@@ -1,9 +1,7 @@
 import Foundation
 
 enum AdBlockEngine {
-    /// WebKit-native content blocker rules (zero JS overhead, blocks ads & trackers before network load).
-    /// NOTE: /ptracking, /api/stats/playback, and /api/stats/watchtime remain allowed
-    /// so YouTube watch history synchronizes in real time to the user's personal account.
+    /// WebKit-native content blocker rules for the Browse/Detail WebView (zero JS overhead).
     static let contentBlockerJSON: String = """
     [
       { "trigger": { "url-filter": ".*doubleclick\\\\.net.*" }, "action": { "type": "block" } },
@@ -42,8 +40,7 @@ enum AdBlockEngine {
             '360p':  { token: 'medium',  height: 360 },
             '480p':  { token: 'large',   height: 480 },
             '720p':  { token: 'hd720',   height: 720 },
-            '1080p': { token: 'hd1080',  height: 1080 },
-            'auto':  { token: 'default', height: 720 }
+            '1080p': { token: 'hd1080',  height: 1080 }
           };
 
           window.__lumenConfig = {
@@ -55,9 +52,6 @@ enum AdBlockEngine {
             isShorts: false
           };
 
-          const trackingMap = new Map();
-          const RECENT_HISTORY_KEY = '__lumen_recent_history_v1';
-          let historyDirtyForProfileTab = false;
           let shortsRafId = 0;
 
           function send(payload) {
@@ -72,7 +66,7 @@ enum AdBlockEngine {
             const marker = document.createElement('meta');
             marker.id = 'lumen-hints';
             frag.appendChild(marker);
-            for (const href of ['https://i.ytimg.com', 'https://manifest.googlevideo.com', 'https://www.youtube.com', 'https://sponsor.ajay.app']) {
+            for (const href of ['https://i.ytimg.com', 'https://www.youtube-nocookie.com', 'https://www.youtube.com', 'https://sponsor.ajay.app']) {
               const p = document.createElement('link');
               p.rel = 'preconnect'; p.href = href; p.crossOrigin = 'anonymous';
               frag.appendChild(p);
@@ -83,7 +77,7 @@ enum AdBlockEngine {
             head.appendChild(frag);
           }
 
-          // 2. Persist preferred quality & enforce hardware H.264/HEVC for Shorts/WebView
+          // 2. Persist preferred quality for Shorts WebView playback
           function persistQualityStorage(qRaw) {
             try {
               const qInfo = QUALITY_MAP[qRaw] || QUALITY_MAP['720p'];
@@ -96,19 +90,6 @@ enum AdBlockEngine {
           }
           persistQualityStorage(window.__lumenConfig.preferredQuality);
 
-          try {
-            if (window.MediaSource && typeof window.MediaSource.isTypeSupported === 'function') {
-              const origIsSupported = window.MediaSource.isTypeSupported.bind(window.MediaSource);
-              window.MediaSource.isTypeSupported = function(mime) {
-                if (typeof mime === 'string') {
-                  const lower = mime.toLowerCase();
-                  if (lower.includes('av01') || lower.includes('vp09') || lower.includes('vp9')) return false;
-                }
-                return origIsSupported(mime);
-              };
-            }
-          } catch (e) {}
-
           function applyWebQuality(qRaw) {
             const key = qRaw || window.__lumenConfig.preferredQuality || '720p';
             persistQualityStorage(key);
@@ -117,13 +98,8 @@ enum AdBlockEngine {
               const mp = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
               if (!mp) return;
               const token = (QUALITY_MAP[key] || QUALITY_MAP['720p']).token;
-              if (typeof mp.setPlaybackQualityRange === 'function') {
-                if (token === 'default') mp.setPlaybackQualityRange('hd720', 'hd1080');
-                else mp.setPlaybackQualityRange(token, token);
-              }
-              if (typeof mp.setPlaybackQuality === 'function' && token !== 'default') {
-                mp.setPlaybackQuality(token);
-              }
+              if (typeof mp.setPlaybackQualityRange === 'function') mp.setPlaybackQualityRange(token, token);
+              if (typeof mp.setPlaybackQuality === 'function') mp.setPlaybackQuality(token);
             } catch (e) {}
           }
 
@@ -132,7 +108,7 @@ enum AdBlockEngine {
             applyWebQuality(window.__lumenConfig.preferredQuality);
           };
 
-          // 3. Background playback visibility protection
+          // 3. Background visibility protection
           try {
             Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
             Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
@@ -144,19 +120,20 @@ enum AdBlockEngine {
             }, true);
           } catch (e) {}
 
-          // 4. Ad stripping + capture playbackTracking URLs for real-time watch history
-          function captureTracking(json) {
+          // 4. Ad stripping & video/channel metadata extraction (feeds LumenLocalStore without Google OAuth!)
+          function emitMetadataFromJSON(json) {
             try {
               if (!json || typeof json !== 'object') return;
-              const vid = json.videoDetails && json.videoDetails.videoId;
-              const pt = json.playbackTracking;
-              if (vid && pt) {
-                trackingMap.set(vid, {
-                  playbackUrl: pt.videostatsPlaybackUrl && pt.videostatsPlaybackUrl.baseUrl,
-                  watchtimeUrl: pt.videostatsWatchtimeUrl && pt.videostatsWatchtimeUrl.baseUrl,
-                  title: (json.videoDetails && json.videoDetails.title) || '',
-                  author: (json.videoDetails && json.videoDetails.author) || '',
-                  lengthSeconds: Number((json.videoDetails && json.videoDetails.lengthSeconds) || 0)
+              const vd = json.videoDetails;
+              if (vd && vd.videoId) {
+                send({
+                  type: 'videoMetadata',
+                  videoId: vd.videoId,
+                  title: vd.title || '',
+                  channelName: vd.author || '',
+                  channelId: vd.channelId || '',
+                  channelHandle: '',
+                  avatarURL: ''
                 });
               }
             } catch (e) {}
@@ -178,7 +155,7 @@ enum AdBlockEngine {
             if (!url.includes('/youtubei/v1/player') && !url.includes('/youtubei/v1/reel/reel_item_watch')) return resp;
             try {
               const json = await resp.clone().json();
-              captureTracking(json);
+              emitMetadataFromJSON(json);
               if (window.__lumenConfig.adBlock && stripAds(json)) {
                 const headers = new Headers(resp.headers);
                 headers.delete('content-length');
@@ -188,11 +165,38 @@ enum AdBlockEngine {
             return resp;
           };
 
-          function inspectInitialPlayer() {
-            try { if (window.ytInitialPlayerResponse) captureTracking(window.ytInitialPlayerResponse); } catch (e) {}
+          function extractWatchPageMetadata(vid) {
+            try {
+              if (window.ytInitialPlayerResponse && window.ytInitialPlayerResponse.videoDetails) {
+                emitMetadataFromJSON(window.ytInitialPlayerResponse);
+              }
+              const titleEl = document.querySelector('h2.ytVideoMetadataViewModelTitle, ytm-slim-video-information-renderer h2, .slim-video-information-title');
+              const ownerLink = document.querySelector('ytm-slim-owner-renderer a[href*="/channel/"], ytm-slim-owner-renderer a[href*="/@"], a[href^="/channel/UC"], a[href^="/@"]');
+              const ownerNameEl = document.querySelector('ytm-slim-owner-renderer .slim-owner-channel-name, .ytChannelThumbnailViewModelHost + div, ytm-slim-owner-renderer h3');
+              const avatarEl = document.querySelector('ytm-slim-owner-renderer img, .slim-owner-profile-icon img');
+
+              let channelId = '';
+              let channelHandle = '';
+              if (ownerLink) {
+                const href = ownerLink.getAttribute('href') || '';
+                const cidMatch = href.match(/\\/channel\\/(UC[a-zA-Z0-9_-]+)/);
+                if (cidMatch) channelId = cidMatch[1];
+                const handleMatch = href.match(/\\/(@[a-zA-Z0-9._-]+)/);
+                if (handleMatch) channelHandle = handleMatch[1];
+              }
+              send({
+                type: 'videoMetadata',
+                videoId: vid,
+                title: titleEl ? (titleEl.textContent || '').trim() : '',
+                channelName: ownerNameEl ? (ownerNameEl.textContent || '').trim() : '',
+                channelId: channelId,
+                channelHandle: channelHandle,
+                avatarURL: avatarEl ? (avatarEl.getAttribute('src') || '') : ''
+              });
+            } catch (e) {}
           }
 
-          // 5. Clean Deduplicated Lumen Master CSS (Obsidian #08090E + Zero YouTube Branding + Display Zoom Safe)
+          // 5. Clean Lumen Master CSS (Obsidian #08090E, Zero YouTube Branding, Full Comments, Non-Floating Filter Chips)
           function injectCSS() {
             if (document.getElementById('lumen-style')) return;
             const style = document.createElement('style');
@@ -213,7 +217,7 @@ enum AdBlockEngine {
                 overflow-x: hidden !important;
               }
 
-              /* Zero YouTube visual branding (replaced by native SwiftUI Lumen Liquid Glass TopBar & Dock) */
+              /* Zero YouTube visual branding (replaced by native SwiftUI Lumen Liquid Glass UI) */
               ytm-mobile-topbar-renderer,
               #header-bar,
               .mobile-topbar-header,
@@ -243,7 +247,6 @@ enum AdBlockEngine {
                 margin-top: 0 !important;
               }
 
-              /* Fast opaque feed filter chips (no heavy web backdrop-filter blur during 120Hz scroll) */
               ytm-browse ytm-feed-filter-chip-bar-renderer,
               ytm-browse .feed-filter-chip-bar-renderer,
               ytm-browse .chip-bar-container {
@@ -259,7 +262,6 @@ enum AdBlockEngine {
                 box-sizing: border-box !important;
               }
 
-              /* Clean rounded thumbnails */
               .media-item-thumbnail-container,
               ytm-thumbnail-cover,
               .video-thumbnail-container-large {
@@ -267,7 +269,7 @@ enum AdBlockEngine {
                 overflow: hidden !important;
               }
 
-              /* WatchPage: collapse web player completely when LumenCustomPlayer is active */
+              /* WatchPage: collapse web player completely when LumenPlayerView owns playback */
               html.lumen-native-active #player-container-id,
               html.lumen-native-active .player-container,
               html.lumen-native-active .player-size,
@@ -298,7 +300,7 @@ enum AdBlockEngine {
                 box-sizing: border-box !important;
               }
 
-              /* Comments & Engagement Panels: flush full-height below native 16:9 player (Standard & Display Zoom) */
+              /* Full unclipped comments & engagement panels flush below inline 16:9 player */
               html.lumen-native-active ytm-engagement-panel,
               html.lumen-native-active panel-container > ytm-engagement-panel {
                 position: fixed !important;
@@ -343,7 +345,7 @@ enum AdBlockEngine {
                 height: 100% !important;
               }
 
-              /* Keep WatchPage category chips strictly in normal document flow (never float over video cards) */
+              /* Keep related category chips strictly in normal scroll flow (NEVER float over thumbnails!) */
               html.lumen-watch-route ytm-feed-filter-chip-bar-renderer,
               html.lumen-watch-route ytm-related-chip-cloud-renderer,
               html.lumen-watch-route ytm-chip-cloud-renderer,
@@ -369,7 +371,7 @@ enum AdBlockEngine {
                 background-color: #08090e !important;
               }
 
-              /* WatchPage clean 2-line title & legible metadata row (Standard + Display Zoom) */
+              /* Clean 2-line video title & subtitle in Display Zoom + Standard */
               .ytVideoMetadataViewModelContent {
                 white-space: normal !important;
                 max-width: 100% !important;
@@ -402,39 +404,7 @@ enum AdBlockEngine {
                 overflow-wrap: anywhere !important;
               }
 
-              yt-video-subtitle-view-model,
-              .ytVideoSubtitleViewModelHost,
-              .ytVideoSubtitleViewModelSubtitleContainer {
-                display: flex !important;
-                align-items: baseline !important;
-                gap: 6px !important;
-                max-width: 100% !important;
-                overflow: hidden !important;
-              }
-
-              .ytVideoSubtitleViewModelSubtitleContent,
-              .ytVideoSubtitleViewModelSubtitleContentOverflow {
-                -webkit-mask-image: none !important;
-                mask-image: none !important;
-                background-image: none !important;
-                flex: 1 1 auto !important;
-                min-width: 0 !important;
-                overflow: hidden !important;
-                text-overflow: ellipsis !important;
-                white-space: nowrap !important;
-              }
-
-              .ytVideoSubtitleViewModelShowMore,
-              .slim-video-information-show-more {
-                flex: 0 0 auto !important;
-                position: static !important;
-                background: none !important;
-                -webkit-mask-image: none !important;
-                mask-image: none !important;
-                padding-left: 4px !important;
-              }
-
-              /* Suppress muted autoplay previews when native player owns audio */
+              /* Suppress muted autoplay previews when LumenPlaybackEngine owns audio */
               html.lumen-audio-blocking ytm-video-preview,
               html.lumen-audio-blocking .video-preview-container,
               html.lumen-audio-blocking #inline-preview-player,
@@ -448,15 +418,6 @@ enum AdBlockEngine {
 
               /* Shorts: Clean 3-layer stack lifted above Liquid Glass Dock */
               html.lumen-shorts-route div.layer.video-playback { z-index: 1 !important; }
-              html.lumen-shorts-route div.layer.video-playback::after {
-                content: "" !important;
-                position: absolute !important;
-                left: 0 !important; right: 0 !important; bottom: 0 !important;
-                height: 240px !important;
-                background: linear-gradient(to top, rgba(8, 9, 14, 0.84) 0%, rgba(8, 9, 14, 0.34) 55%, rgba(8, 9, 14, 0) 100%) !important;
-                pointer-events: none !important;
-                z-index: 10 !important;
-              }
               html.lumen-shorts-route div.layer.touch-controls,
               html.lumen-shorts-route ytm-reel-player-overlay-renderer,
               reel-player-overlay-renderer,
@@ -467,25 +428,12 @@ enum AdBlockEngine {
                 z-index: 30 !important;
                 opacity: 1 !important;
                 visibility: visible !important;
-                transform: translate3d(0, 0, 1px) !important;
-                -webkit-transform: translate3d(0, 0, 1px) !important;
               }
               html.lumen-shorts-route .overlay-layer { pointer-events: none !important; z-index: 25 !important; }
               html.lumen-shorts-route div.layer.touch-controls {
                 pointer-events: auto !important;
                 padding-bottom: calc(var(--lumen-dock-inset, 88px) + 8px) !important;
                 box-sizing: border-box !important;
-              }
-              html.lumen-shorts-route .ytp-caption-window-container,
-              html.lumen-shorts-route .caption-window {
-                bottom: calc(var(--lumen-dock-inset, 88px) + 148px) !important;
-                top: auto !important;
-                z-index: 35 !important;
-                pointer-events: none !important;
-              }
-              html.lumen-shorts-route ytm-engagement-panel-section-list-renderer {
-                z-index: 80 !important;
-                background-color: rgba(14, 15, 22, 0.96) !important;
               }
 
               /* Ad, Premium upsell & YouTube promo removal */
@@ -507,31 +455,6 @@ enum AdBlockEngine {
               ytm-compact-link-renderer a[href*="premium"] {
                 display: none !important;
               }
-
-              /* Synced History cards in Perfil tab */
-              .lumen-live-history-card {
-                display: flex; flex-direction: column;
-                width: 148px; min-width: 148px; margin-right: 10px;
-                text-decoration: none; color: #fff; flex-shrink: 0;
-              }
-              .lumen-live-history-thumb-wrap {
-                position: relative; width: 148px; height: 83px;
-                border-radius: 10px; overflow: hidden; background: #141620;
-              }
-              .lumen-live-history-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
-              .lumen-live-history-progress {
-                position: absolute; left: 0; bottom: 0; height: 3px;
-                background: linear-gradient(90deg, #ff5e3a, #ff2a68);
-              }
-              .lumen-live-history-title {
-                margin-top: 6px; font-size: 12px; font-weight: 600; line-height: 1.25;
-                display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-                overflow: hidden; color: #f4f6fb;
-              }
-              .lumen-live-history-author {
-                margin-top: 2px; font-size: 11px; color: rgba(255, 255, 255, 0.62);
-                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-              }
             `;
             (document.head || document.documentElement).appendChild(style);
           }
@@ -546,7 +469,7 @@ enum AdBlockEngine {
             onDOMReady();
           }
 
-          // 6. Strict WebView media silencing & feed thumbnail integrity
+          // 6. Strict WebView media silencing so Browse WebView NEVER plays dual audio
           function silenceAllWebMedia(forceUnloadPreviews) {
             document.querySelectorAll('video, audio').forEach(m => {
               try {
@@ -560,29 +483,6 @@ enum AdBlockEngine {
             });
           }
 
-          function syncFeedThumbnails() {
-            if (window.__lumenConfig.isShorts) return;
-            try {
-              document.querySelectorAll('ytm-video-preview video, #inline-preview-player video').forEach(v => {
-                try { v.pause(); v.muted = true; v.removeAttribute('src'); v.load(); } catch (e) {}
-              });
-              document.querySelectorAll('ytm-video-with-context-renderer, ytm-rich-item-renderer, ytm-compact-video-renderer').forEach(card => {
-                const link = card.querySelector('a[href*="/watch?v="]');
-                const img = card.querySelector('img[src*="ytimg.com/vi/"], img[src*="ytimg.com/vi_webp/"]');
-                if (!link || !img) return;
-                try {
-                  const expectedVid = new URL(link.getAttribute('href'), location.origin).searchParams.get('v');
-                  if (!expectedVid || !/^[a-zA-Z0-9_-]{11}$/.test(expectedVid)) return;
-                  const m = (img.getAttribute('src') || '').match(/\\/vi(?:_webp)?\\/([a-zA-Z0-9_-]{11})\\//);
-                  if (m && m[1] !== expectedVid) {
-                    img.setAttribute('src', 'https://i.ytimg.com/vi/' + expectedVid + '/hqdefault.jpg');
-                  }
-                } catch (e) {}
-              });
-            } catch (e) {}
-          }
-
-          // 7. Shorts Memory Cleanup & Next-Short Preload (RAF-throttled)
           function manageShortsSlides() {
             if (!window.__lumenConfig.isShorts) return;
             try {
@@ -603,127 +503,15 @@ enum AdBlockEngine {
                   try {
                     if (!vid.paused) vid.pause();
                     vid.preload = 'none';
-                    if (vid.src && !vid.src.startsWith('blob:')) { vid.removeAttribute('src'); vid.load(); }
                   } catch (e) {}
                 } else if (delta === 1 && vid) {
                   try { vid.preload = 'auto'; } catch (e) {}
-                } else if (delta === 0 && vid && vid.readyState < 2 && !vid.dataset.lumenRecovering) {
-                  vid.dataset.lumenRecovering = '1';
-                  setTimeout(() => {
-                    delete vid.dataset.lumenRecovering;
-                    if (window.__lumenConfig.isShorts && vid.isConnected && vid.readyState < 2) {
-                      vid.play().catch(() => {});
-                    }
-                  }, 1400);
                 }
               });
             } catch (e) {}
           }
 
-          // 8. Real-Time Account Watch History Sync (Trusted-Types-safe)
-          function readRecentHistory() {
-            try {
-              const parsed = JSON.parse(sessionStorage.getItem(RECENT_HISTORY_KEY) || '[]');
-              return Array.isArray(parsed) ? parsed : [];
-            } catch (e) { return []; }
-          }
-
-          function saveRecentHistory(entry) {
-            try {
-              const list = readRecentHistory().filter(x => x.videoId !== entry.videoId);
-              list.unshift(entry);
-              sessionStorage.setItem(RECENT_HISTORY_KEY, JSON.stringify(list.slice(0, 15)));
-              historyDirtyForProfileTab = true;
-            } catch (e) {}
-          }
-
-          function makeCpn() {
-            const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-            let out = '';
-            for (let i = 0; i < 16; i++) out += chars[Math.floor(Math.random() * chars.length)];
-            return out;
-          }
-
-          window.__lumenReportHistory = function(videoId, currentTime, duration, isInitial, fallbackTitle, fallbackAuthor) {
-            if (!videoId) return;
-            inspectInitialPlayer();
-            const info = trackingMap.get(videoId) || {};
-            const title = info.title || fallbackTitle || 'Vídeo';
-            const author = info.author || fallbackAuthor || 'Lumen';
-            const progress = duration > 0 ? Math.min(1, Math.max(0.05, currentTime / duration)) : 0.15;
-            saveRecentHistory({ videoId, title, author, progress, watchedAt: Date.now() });
-
-            try {
-              const base = isInitial ? (info.playbackUrl || info.watchtimeUrl) : info.watchtimeUrl;
-              if (base) {
-                const u = new URL(base);
-                u.searchParams.set('cpn', makeCpn());
-                u.searchParams.set('ver', '2');
-                u.searchParams.set('ns', 'yt');
-                u.searchParams.set('el', 'detailpage');
-                u.searchParams.set('cmt', String(Math.max(0, currentTime).toFixed(3)));
-                if (!isInitial) {
-                  u.searchParams.set('st', String(Math.max(0, currentTime - 10).toFixed(3)));
-                  u.searchParams.set('et', String(Math.max(0, currentTime).toFixed(3)));
-                  u.searchParams.set('state', 'playing');
-                }
-                origFetch(u.toString(), { credentials: 'include', mode: 'no-cors' }).catch(() => {});
-              }
-            } catch (e) {}
-          };
-
-          function syncProfileHistoryShelf() {
-            const path = location.pathname;
-            if (!path.startsWith('/feed/library') && !path.startsWith('/feed/you')) return;
-            const recent = readRecentHistory();
-            if (!recent.length) return;
-            const shelves = [...document.querySelectorAll('ytm-shelf-renderer, ytm-horizontal-card-list-renderer, ytm-item-section-renderer')];
-            const historyShelf = shelves.find(s => /historial|history/i.test((s.querySelector('h2, .shelf-title, .section-title, span')?.textContent || '')));
-            if (!historyShelf) return;
-            const scroller = historyShelf.querySelector('.horizontal-list, ytm-horizontal-list-renderer, .items, [role="list"]');
-            if (!scroller) return;
-
-            const existing = new Set([...scroller.querySelectorAll('a[href*="/watch?v="]')].map(a => {
-              try { return new URL(a.href, location.origin).searchParams.get('v'); } catch { return ''; }
-            }));
-
-            for (let i = Math.min(recent.length, 3) - 1; i >= 0; i--) {
-              const item = recent[i];
-              if (existing.has(item.videoId) || scroller.querySelector('[data-lumen-hist="' + item.videoId + '"]')) continue;
-
-              const a = document.createElement('a');
-              a.className = 'lumen-live-history-card';
-              a.setAttribute('data-lumen-hist', item.videoId);
-              a.href = '/watch?v=' + encodeURIComponent(item.videoId);
-
-              const thumbWrap = document.createElement('div');
-              thumbWrap.className = 'lumen-live-history-thumb-wrap';
-              const img = document.createElement('img');
-              img.className = 'lumen-live-history-thumb';
-              img.src = 'https://i.ytimg.com/vi/' + item.videoId + '/hqdefault.jpg';
-              img.alt = '';
-              const prog = document.createElement('div');
-              prog.className = 'lumen-live-history-progress';
-              prog.style.width = Math.round((item.progress || 0.15) * 100) + '%';
-              thumbWrap.appendChild(img);
-              thumbWrap.appendChild(prog);
-
-              const titleDiv = document.createElement('div');
-              titleDiv.className = 'lumen-live-history-title';
-              titleDiv.textContent = item.title;
-              const authorDiv = document.createElement('div');
-              authorDiv.className = 'lumen-live-history-author';
-              authorDiv.textContent = item.author;
-
-              a.appendChild(thumbWrap);
-              a.appendChild(titleDiv);
-              a.appendChild(authorDiv);
-              scroller.insertBefore(a, scroller.firstChild);
-            }
-            historyDirtyForProfileTab = false;
-          }
-
-          // 9. Native Bridge Controls from Swift
+          // 7. Native Bridge Controls from Swift
           window.__lumenSetNativePlayerActive = function(active, audioBlocking) {
             const isActive = Boolean(active);
             const isBlocking = (typeof audioBlocking === 'boolean') ? audioBlocking : isActive;
@@ -735,8 +523,6 @@ enum AdBlockEngine {
 
             if (isActive || (isBlocking && !window.__lumenConfig.isShorts)) {
               silenceAllWebMedia(true);
-            } else {
-              setTimeout(syncFeedThumbnails, 120);
             }
           };
 
@@ -752,7 +538,6 @@ enum AdBlockEngine {
 
           window.__lumenPauseAllMedia = function() { silenceAllWebMedia(false); };
 
-          // Prevent YouTube's web <video> from downloading/decoding while LumenCustomPlayer owns playback
           try {
             const origMediaPlay = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function() {
@@ -764,7 +549,6 @@ enum AdBlockEngine {
             };
           } catch (e) {}
 
-          // Single deduplicated media capture listener (prevents dual audio)
           document.addEventListener('play', function(e) {
             const el = e.target;
             if (!el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
@@ -775,7 +559,7 @@ enum AdBlockEngine {
             }
           }, true);
 
-          // 10. Pure Event-Driven SPA Route Monitor (Zero Permanent Polling Timers!)
+          // 8. Pure Event-Driven SPA Route Monitor
           let lastRouteKey = '';
           function classifyTab(path) {
             if (path.startsWith('/shorts')) return 'shorts';
@@ -833,13 +617,14 @@ enum AdBlockEngine {
 
               if (routeKey !== lastRouteKey) {
                 lastRouteKey = routeKey;
-                inspectInitialPlayer();
                 send({ type: 'routeChanged', tab, isShorts, isWatch, path });
 
                 if (isWatch) {
                   document.documentElement.classList.add('lumen-native-active');
                   silenceAllWebMedia(true);
                   send({ type: 'watchVideo', videoId: vid });
+                  setTimeout(() => extractWatchPageMetadata(vid), 350);
+                  setTimeout(() => extractWatchPageMetadata(vid), 1100);
                   setTimeout(unstickWatchChipAncestors, 450);
                   setTimeout(unstickWatchChipAncestors, 1200);
                 } else if (isShorts) {
@@ -849,14 +634,7 @@ enum AdBlockEngine {
                 } else {
                   send({ type: 'leaveWatch' });
                   if (window.__lumenConfig.nativeAudioBlocking) silenceAllWebMedia(true);
-                  setTimeout(syncFeedThumbnails, 180);
-                  if (tab === 'profile') {
-                    setTimeout(syncProfileHistoryShelf, 350);
-                    setTimeout(syncProfileHistoryShelf, 1000);
-                  }
                 }
-              } else if (historyDirtyForProfileTab && tab === 'profile') {
-                syncProfileHistoryShelf();
               }
             } catch (e) {}
           }
@@ -887,25 +665,60 @@ enum AdBlockEngine {
 
           setTimeout(checkRoute, 80);
 
-          // Timestamp links in comments/description seek LumenCustomPlayer directly
+          // 9. Intercept Subscribe clicks on Watch/Channel pages -> save locally in Lumen without Google OAuth wall!
           document.addEventListener('click', function(e) {
-            if (!window.__lumenConfig.nativePlayerActive) return;
-            const link = e.target && e.target.closest ? e.target.closest('a[href*="t="]') : null;
-            if (link) {
-              try {
-                const u = new URL(link.href, location.origin);
-                const tStr = u.searchParams.get('t');
-                const vId = u.searchParams.get('v');
-                const curVid = new URL(location.href).searchParams.get('v');
-                if (tStr && (!vId || vId === curVid)) {
-                  const sec = parseInt(tStr.replace(/s$/i, ''), 10);
-                  if (!isNaN(sec)) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    send({ type: 'seek', seconds: sec });
+            const target = e.target;
+            if (!target || !target.closest) return;
+
+            // Timestamp links in comments/description seek LumenPlaybackEngine directly
+            if (window.__lumenConfig.nativePlayerActive) {
+              const link = target.closest('a[href*="t="]');
+              if (link) {
+                try {
+                  const u = new URL(link.href, location.origin);
+                  const tStr = u.searchParams.get('t');
+                  const vId = u.searchParams.get('v');
+                  const curVid = new URL(location.href).searchParams.get('v');
+                  if (tStr && (!vId || vId === curVid)) {
+                    const sec = parseInt(tStr.replace(/s$/i, ''), 10);
+                    if (!isNaN(sec)) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      send({ type: 'seek', seconds: sec });
+                      return;
+                    }
                   }
-                }
-              } catch (err) {}
+                } catch (err) {}
+              }
+            }
+
+            // Local Subscribe fallback when tapping YouTube's Subscribe button
+            const subBtn = target.closest('ytm-subscribe-button-renderer button, [aria-label*="Suscrib"], [aria-label*="Subscrib"]');
+            if (subBtn) {
+              const ownerLink = document.querySelector('ytm-slim-owner-renderer a[href*="/channel/"], ytm-slim-owner-renderer a[href*="/@"], a[href^="/channel/UC"], a[href^="/@"]');
+              const ownerNameEl = document.querySelector('ytm-slim-owner-renderer .slim-owner-channel-name, ytm-slim-owner-renderer h3, .channel-header-title');
+              const avatarEl = document.querySelector('ytm-slim-owner-renderer img, .slim-owner-profile-icon img');
+              let channelId = '';
+              let channelHandle = '';
+              if (ownerLink) {
+                const href = ownerLink.getAttribute('href') || '';
+                const cm = href.match(/\\/channel\\/(UC[a-zA-Z0-9_-]+)/);
+                if (cm) channelId = cm[1];
+                const hm = href.match(/\\/(@[a-zA-Z0-9._-]+)/);
+                if (hm) channelHandle = hm[1];
+              }
+              const channelName = ownerNameEl ? (ownerNameEl.textContent || '').trim() : '';
+              if (channelName) {
+                e.preventDefault();
+                e.stopPropagation();
+                send({
+                  type: 'localSubscribe',
+                  channelId: channelId,
+                  channelName: channelName,
+                  channelHandle: channelHandle,
+                  avatarURL: avatarEl ? (avatarEl.getAttribute('src') || '') : ''
+                });
+              }
             }
           }, true);
         })();
