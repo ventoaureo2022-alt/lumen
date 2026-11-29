@@ -139,6 +139,17 @@ final class LumenPlaybackEngine: ObservableObject {
         wireEmbedCallbacks(on: created)
         return created
     }
+
+    private let watchdogEvaluator = LumenWatchdogEvaluator()
+
+    // Configuration flags
+    var autoPiPEnabled: Bool = true
+    var sponsorBlockEnabled: Bool = true
+    var playbackRate: Double = 1.0
+    private(set) var shouldBePlaying: Bool = false
+
+    // Watchdog state
+    private var embedState: LumenEmbedState = .unstarted
     private var watchdogTimer: Timer?
     private var bufferingSince: Date?
     private var lastProgressAt: Date = Date()
