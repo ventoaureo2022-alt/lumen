@@ -76,6 +76,7 @@ struct LumenApp: App {
     @UIApplicationDelegateAdaptor(LumenAppDelegate.self) var appDelegate
 
     init() {
+        LumenPerf.markLaunchStart()
         LumenCrashGuard.install()
         if let previousCrash = LumenCrashGuard.harvestPreviousCrash() {
             LumenDiag.log("PREVIOUS CRASH \(String(previousCrash.prefix(700)))")

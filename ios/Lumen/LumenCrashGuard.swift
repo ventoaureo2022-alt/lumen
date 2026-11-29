@@ -68,10 +68,20 @@ enum LumenCrashGuard {
 
 /// One line in Diagnostics with the cold-start cost, so "ligera y rápida" is measured, not claimed.
 enum LumenPerf {
-    static let launchStamp = Date()
+    private(set) static var launchStamp: Date?
+
+    /// Must be called from `LumenApp.init()`: a `static let` here would be initialised lazily on the
+    /// first read (inside `markFirstFrame`) and every measurement would read 0 ms.
+    static func markLaunchStart() {
+        if launchStamp == nil { launchStamp = Date() }
+    }
 
     static func markFirstFrame() {
-        let ms = Date().timeIntervalSince(launchStamp) * 1000
+        guard let start = launchStamp else {
+            LumenDiag.log("first frame (launch stamp missing)")
+            return
+        }
+        let ms = Date().timeIntervalSince(start) * 1000
         LumenDiag.log(String(format: "first frame %.0f ms", ms))
     }
 }

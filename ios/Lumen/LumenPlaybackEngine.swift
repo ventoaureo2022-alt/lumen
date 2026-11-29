@@ -331,8 +331,25 @@ final class LumenPlaybackEngine: ObservableObject {
     func handleWillResignActive() {
         snapshotPositionForBackground()
         saveCurrentHistory(force: true)
-        // No programmatic PiP here: WebKit refuses it without user activation and a duplicate
-        // presentation-mode request while deactivating is exactly the crash we must avoid.
+    }
+
+    /// Best-effort PiP right before the app leaves the foreground (lock button, Home, app switch).
+    private func attemptAutomaticPiP() {
+        guard isVisible, shouldBePlaying, autoPiPEnabled, !isPiPActive, currentVideoId != nil else { return }
+        guard embedEngine.isReadyForCommands else { return }
+        LumenAudioSession.shared.ensureActive()
+        piPRequestSource = "background"
+        embedEngine.enterPictureInPicture()
+        embedEngine.readPresentationMode(after: 0.7) { [weak self] mode in
+            guard let self = self else { return }
+            if mode == "picture-in-picture" {
+                self.isPiPActive = true
+                if self.mode != .fullscreen { self.mode = .pip }
+                LumenDiag.log("PiP entered automatically (background)")
+            } else {
+                LumenDiag.log("automatic PiP refused by WebKit")
+            }
+        }
     }
 
     private func snapshotPositionForBackground() {
@@ -344,6 +361,9 @@ final class LumenPlaybackEngine: ObservableObject {
     /// only safe actions are snapshotting the position and keeping the audio session + grace task alive.
     func handleDidEnterBackground() {
         guard !isInBackground else { return }
+        // Sticky activation: after the in-page gesture that opened the video, WebKit can honour a
+        // presentation-mode switch without a fresh touch. If it refuses, nothing is shown.
+        attemptAutomaticPiP()
         isInBackground = true
         isAutoResuming = false
         resumeProbeDepth = 0
@@ -353,7 +373,6 @@ final class LumenPlaybackEngine: ObservableObject {
         beginGracefulBackgroundTask()
         guard isVisible, shouldBePlaying, currentVideoId != nil, !isPiPActive else { return }
         LumenAudioSession.shared.ensureActive()
-        // Never request PiP from background (no user activation). Just keep the audio session alive.
     }
 
     func handleWillEnterForeground() {
@@ -934,6 +953,10 @@ final class LumenPlaybackEngine: ObservableObject {
         isCompactPiPAnchor = false
         isRestoringFromPiP = false
         LumenDiag.log("PiP rejected from \(piPRequestSource)")
+        if piPRequestSource == "background" {
+            // Never interrupt the user with a toast while the app is going to the background.
+            return
+        }
         if piPRequestSource == "button", mode != .mini, mode != .hidden {
             // The HUD button must never be a dead tap: land on the guaranteed in-app mini player.
             onToast?("PiP no disponible · mini reproductor activo")
