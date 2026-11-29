@@ -277,8 +277,6 @@ final class LumenPlaybackEngine: ObservableObject {
         }
 
         applySurfaceFrame(surface, in: container)
-        container.setNeedsLayout()
-        container.layoutIfNeeded()
 
         if didReparent && !needsRepaintAfterAttach {
             needsRepaintAfterAttach = true
@@ -294,10 +292,11 @@ final class LumenPlaybackEngine: ObservableObject {
             guard let claim = claim, self.surfaceClaimByOwner[owner] == claim else { return }
             guard container.window != nil else { return }
             let current = self.embedEngine.surfaceView
+            let before = current.frame
             self.applySurfaceFrame(current, in: container)
-            container.setNeedsLayout()
-            container.layoutIfNeeded()
-            LumenDiag.log("surface re-affirmed \(Int(current.frame.width))x\(Int(current.frame.height))")
+            if current.frame != before {
+                LumenDiag.log("surface re-affirmed \(Int(current.frame.width))x\(Int(current.frame.height))")
+            }
         }
     }
 
@@ -647,6 +646,18 @@ final class LumenPlaybackEngine: ObservableObject {
     }
 
     // MARK: - Bootstrap & Autoplay Supervision (no endless black spinner)
+
+    /// The page posts `ready` only once per document, so any real playback evidence (a state change
+    /// or a duration) also means the player is bootstrapped. Without this, switching videos inside
+    /// the same page let the 14 s guard kill a perfectly good playback.
+    private func markPlayerBootstrapped() {
+        if !bootstrappedCurrentVideo {
+            bootstrappedCurrentVideo = true
+            LumenDiag.log("player bootstrapped")
+        }
+        bootstrapDeadline?.cancel()
+        bootstrapDeadline = nil
+    }
 
     private func scheduleBootstrapDeadline() {
         bootstrapDeadline?.cancel()
@@ -1054,9 +1065,7 @@ final class LumenPlaybackEngine: ObservableObject {
             guard let self = self else { return }
             self.isLoading = false
             self.lastProgressAt = Date()
-            self.bootstrappedCurrentVideo = true
-            self.bootstrapDeadline?.cancel()
-            self.bootstrapDeadline = nil
+            self.markPlayerBootstrapped()
             self.scheduleAutoplayProbe()
             // A page (re)load wipes the in-page DOM hotspot: re-install it so the PiP button keeps working.
             if let rect = self.lastPiPHotspotRect {
@@ -1074,6 +1083,7 @@ final class LumenPlaybackEngine: ObservableObject {
                 self.isBuffering = false
                 self.isPlaying = true
                 self.needsUserPlayTap = false
+                self.markPlayerBootstrapped()
                 self.bufferingSince = nil
                 self.recoveryAttempts = 0
                 self.lastProgressAt = Date()
@@ -1115,6 +1125,7 @@ final class LumenPlaybackEngine: ObservableObject {
             self.embedState = state
             self.needsRepaintAfterAttach = false
             if duration.isFinite && duration > 0 {
+                self.markPlayerBootstrapped()
                 self.clock.duration = duration
             }
             if currentTime.isFinite && currentTime >= 0 {

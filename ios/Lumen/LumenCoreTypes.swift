@@ -539,12 +539,15 @@ enum LumenEmbedConfig {
               if (data.video_id) activeVideoId = data.video_id;
 
               // Black-frame instrument: frames stopped arriving although the element claims to play.
-              if (v && !v.paused && v.readyState >= 2 && v.__lumenLastFrameAt &&
+              // While the video is in Picture-in-Picture it legitimately stops painting inline, so
+              // that state must never be reported as a black frame.
+              const pipNow = (v && v.webkitPresentationMode === 'picture-in-picture');
+              if (v && !pipNow && !v.paused && v.readyState >= 2 && v.__lumenLastFrameAt &&
                   performance.now() - v.__lumenLastFrameAt > 1500 && !window.__lumenBlack) {
                 window.__lumenBlack = true;
                 post({ type: 'blackFrame', msg: 'rs=' + v.readyState + ' vh=' + (v.videoHeight || 0) +
                   ' t=' + v.currentTime.toFixed(2) + ' pm=' + (v.webkitPresentationMode || 'inline') });
-              } else if (v && v.readyState >= 2) {
+              } else {
                 window.__lumenBlack = false;
               }
 
