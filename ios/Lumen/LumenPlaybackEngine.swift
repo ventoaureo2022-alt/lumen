@@ -408,10 +408,13 @@ final class LumenPlaybackEngine: ObservableObject {
         scheduleForegroundProbe()
     }
 
-    /// Starts the non-destructive resume chain a beat after `willEnterForeground`.
+    /// Starts the non-destructive resume chain a beat after `willEnterForeground`, never inside a
+    /// PiP transition window: asking the page to resume while WebKit re-attaches the inline layer is
+    /// what turned "coming back from the floating window" into a visible pause.
     private func scheduleForegroundProbe() {
         resumeProbeDepth = 0
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        let delay = max(0.4, pipTransitionUntil.timeIntervalSinceNow + 0.2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.runForegroundProbe()
         }
     }
@@ -421,6 +424,12 @@ final class LumenPlaybackEngine: ObservableObject {
     private func runForegroundProbe() {
         guard isAutoResuming, !isInBackground, shouldBePlaying, currentVideoId != nil else {
             isAutoResuming = false
+            return
+        }
+        guard Date() >= pipTransitionUntil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0.25, pipTransitionUntil.timeIntervalSinceNow + 0.1)) { [weak self] in
+                self?.runForegroundProbe()
+            }
             return
         }
 
@@ -469,8 +478,9 @@ final class LumenPlaybackEngine: ObservableObject {
     private func hardReloadCurrentVideo(after delay: TimeInterval) {
         guard let vid = currentVideoId else { return }
         let now = Date()
-        guard !isInBackground, now.timeIntervalSince(lastHardReloadAt) >= 8.0 else {
-            LumenDiag.log("hardReload skipped (cooldown or background)")
+        guard !isInBackground, now >= pipTransitionUntil,
+              now.timeIntervalSince(lastHardReloadAt) >= 8.0 else {
+            LumenDiag.log("hardReload skipped (PiP transition, cooldown or background)")
             return
         }
         lastHardReloadAt = now
