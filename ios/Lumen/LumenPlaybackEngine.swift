@@ -319,10 +319,8 @@ final class LumenPlaybackEngine: ObservableObject {
     func handleWillResignActive() {
         snapshotPositionForBackground()
         saveCurrentHistory(force: true)
-        // Best-effort PiP right before the app leaves the foreground: no anchor shrinking, no toasts.
-        if isVisible, shouldBePlaying, autoPiPEnabled, !isPiPActive, currentVideoId != nil {
-            embedEngine.enterPictureInPicture()
-        }
+        // No programmatic PiP here: WebKit refuses it without user activation and a duplicate
+        // presentation-mode request while deactivating is exactly the crash we must avoid.
     }
 
     private func snapshotPositionForBackground() {
@@ -862,13 +860,17 @@ final class LumenPlaybackEngine: ObservableObject {
         if armed { embedEngine.installPiPHotspot(rect) }
     }
 
-    /// Native fallback attempt (carries no user activation, so it is only best effort and is verified below).
-    func startCompactPiP() {
-        guard isVisible, currentVideoId != nil else { return }
+    /// Requests PiP and verifies it. `fromPageGesture == true` means the page already called
+    /// `webkitSetPresentationMode` inside a real touchend: re-requesting from native would be a
+    /// duplicate presentation-mode change, which WebKit aborts with a native exception (app crash).
+    func startCompactPiP(fromPageGesture: Bool = false) {
+        guard isVisible, currentVideoId != nil, !isPiPActive else { return }
         LumenAudioSession.shared.ensureActive()
         isRestoringFromPiP = false
         isCompactPiPAnchor = false          // never shrink: it leaked 160x90 layouts
-        embedEngine.enterPictureInPicture() // best effort; verified below
+        if !fromPageGesture {
+            embedEngine.enterPictureInPicture() // best effort only; verified below
+        }
         verifyPiPEntry(attempt: 0)
         embedEngine.piPDiagnostics { diag in
             LumenDiag.log("pip diag \(diag)")
@@ -991,7 +993,7 @@ final class LumenPlaybackEngine: ObservableObject {
             exitFullscreen()
             return
         }
-        startCompactPiP()
+        startCompactPiP(fromPageGesture: true)
         // Give WebKit + our verification chain (~1.05 s) time to confirm PiP before falling back.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
             guard let self = self else { return }

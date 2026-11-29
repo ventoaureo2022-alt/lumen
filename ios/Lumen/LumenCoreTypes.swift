@@ -695,12 +695,63 @@ enum LumenEmbedConfig {
           function performPiP() {
             const v = pipTargetVideo();
             if (!v) { post({ type: 'pipFailed', reason: 'no-video' }); return; }
+            const nowMs = Date.now();
+            // Guard against a second request while one is in flight: WebKit throws/asserts on a
+            // duplicate presentation-mode change and that surfaces as an app crash, not a JS error.
+            if (window.__lumenPiPRequestAt && (nowMs - window.__lumenPiPRequestAt) < 1500) {
+              post({ type: 'pipFailed', reason: 'already-requested' });
+              return;
+            }
+            if (pipMode(v) === 'picture-in-picture') {
+              post({ type: 'pipState', mode: 'picture-in-picture', paused: !!v.paused });
+              return;
+            }
             if (!pipSupported(v)) { post({ type: 'pipFailed', reason: 'unsupported' }); return; }
-            try { v.webkitSetPresentationMode('picture-in-picture'); }
+            if (v.paused || v.readyState < 2 || !v.videoWidth) {
+              post({ type: 'pipFailed', reason: 'not-playing' });
+              return;
+            }
+            if (document.pictureInPictureElement) {
+              post({ type: 'pipState', mode: 'picture-in-picture', paused: !!v.paused });
+              return;
+            }
+            window.__lumenPiPRequestAt = nowMs;
+            try {
+              window.__lumenHoldPiP = true;
+              v.webkitSetPresentationMode('picture-in-picture');
+              post({ type: 'pipState', mode: pipMode(v), paused: !!v.paused });
+            }
             catch (e) { post({ type: 'pipFailed', reason: 'exception:' + (e && e.name ? e.name : 'unknown') }); }
           }
           window.__lumenPiPArmed = false;
+          window.__lumenHoldPiP = false;
           window.__lumenSetPiPArmed = function(v) { window.__lumenPiPArmed = !!v; };
+          // ANTI-HIJACK: YouTube's web player reacts to `webkitpresentationmodechanged` and forces the
+          // video back inline, which makes PiP flash and disappear. Report the change ourselves from a
+          // window-capture listener (registered FIRST), then freeze the event so no page handler sees it,
+          // and ignore page-initiated switches back to 'inline' while Lumen owns PiP.
+          try {
+            const reportPresentation = function(ev) {
+              try {
+                const target = ev && ev.target ? ev.target : null;
+                const mode = target ? (target.webkitPresentationMode || 'inline') : 'inline';
+                if (mode === 'inline') { window.__lumenHoldPiP = false; }
+                post({ type: 'pipState', mode: mode, paused: target ? !!target.paused : false });
+              } catch (e) {}
+            };
+            window.addEventListener('webkitpresentationmodechanged', reportPresentation, true);
+            window.addEventListener('webkitpresentationmodechanged', function(ev) {
+              try { ev.stopImmediatePropagation(); } catch (e) {}
+            }, true);
+            const videoProto = window.HTMLVideoElement && HTMLVideoElement.prototype;
+            const nativeSetMode = videoProto ? videoProto.webkitSetPresentationMode : null;
+            if (videoProto && typeof nativeSetMode === 'function') {
+              videoProto.webkitSetPresentationMode = function(mode) {
+                if (mode === 'inline' && window.__lumenHoldPiP) return;
+                return nativeSetMode.apply(this, arguments);
+              };
+            }
+          } catch (e) {}
           // evaluateJavaScript carries no user activation: the real PiP trigger is the in-page hotspot gesture.
           window.__lumenEnterPiP = function() { performPiP(); };
           window.__lumenInstallPiPHotspot = function(left, top, w, h) {
@@ -830,6 +881,7 @@ enum LumenEmbedConfig {
           window.__lumenExitPiP = function() {
             const v = getMainVideo();
             if (!v) return;
+            window.__lumenHoldPiP = false;
             try {
               if (typeof v.webkitSetPresentationMode === 'function' && v.webkitPresentationMode === 'picture-in-picture') {
                 v.webkitSetPresentationMode('inline');
