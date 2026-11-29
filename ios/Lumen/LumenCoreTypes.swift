@@ -103,11 +103,13 @@ enum LumenEmbedConfig {
     static func makeEmbedRequest(
         videoId: String,
         startSeconds: Double = 0,
-        muted: Bool = false
+        muted: Bool = false,
+        useStandardHostFallback: Bool = false
     ) -> URLRequest? {
         let safeId = sanitizeVideoId(videoId)
         guard !safeId.isEmpty else { return nil }
-        var urlStr = "\(embedHost)/embed/\(safeId)?enablejsapi=1&playsinline=1&controls=0&rel=0&iv_load_policy=3&modestbranding=1&fs=0&autoplay=1&disablekb=1&cc_load_policy=0"
+        let host = useStandardHostFallback ? "https://www.youtube.com" : embedHost
+        var urlStr = "\(host)/embed/\(safeId)?enablejsapi=1&playsinline=1&controls=0&rel=0&iv_load_policy=3&modestbranding=1&fs=0&autoplay=1&disablekb=1&cc_load_policy=0"
         if muted {
             urlStr += "&mute=1"
         }
@@ -209,6 +211,11 @@ enum LumenEmbedConfig {
                 try {
                   const json = await resp.clone().json();
                   if (json && json.playabilityStatus && json.playabilityStatus.status !== 'OK') {
+                    post({
+                      type: 'playabilityBlocked',
+                      status: json.playabilityStatus.status || '',
+                      reason: json.playabilityStatus.reason || ''
+                    });
                     post({ type: 'debug', msg: 'playability=' + json.playabilityStatus.status + ' reason=' + (json.playabilityStatus.reason || '') });
                   }
                   let mutated = false;

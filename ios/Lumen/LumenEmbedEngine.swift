@@ -65,6 +65,7 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     private var isContentBlockerReady = false
     private var isPlayerBootstrapped = false
     private var isFallbackWatchMode = false
+    private var triedStandardHostForVideo: String = ""
     private var activeVideoId: String = ""
     private var pendingLoadRequest: (videoId: String, startSeconds: Double, quality: LumenQuality, rate: Double)?
 
@@ -350,6 +351,21 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
                 let code = (body["code"] as? Int) ?? -1
                 let vid = (body["videoId"] as? String) ?? self.activeVideoId
                 self.onError?(code, vid)
+
+            case "playabilityBlocked":
+                let status = (body["status"] as? String) ?? ""
+                if status == "LOGIN_REQUIRED" && self.triedStandardHostForVideo != self.activeVideoId && !self.activeVideoId.isEmpty {
+                    self.triedStandardHostForVideo = self.activeVideoId
+                    self.isPlayerBootstrapped = false
+                    if let req = LumenEmbedConfig.makeEmbedRequest(
+                        videoId: self.activeVideoId,
+                        startSeconds: 0,
+                        muted: false,
+                        useStandardHostFallback: true
+                    ) {
+                        self.webView.load(req)
+                    }
+                }
 
             default:
                 break
