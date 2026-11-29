@@ -485,7 +485,14 @@ enum AdBlockEngine {
           function manageShortsSlides() {
             if (!window.__lumenConfig.isShorts) return;
             try {
-              const slides = [...document.querySelectorAll('.ytShortsCarouselCarouselItem, ytm-reel-video-renderer')];
+              // YouTube renames its Shorts renderers between releases, so try the known set and fall
+              // back to whatever <video> is in the viewport instead of silently doing nothing.
+              let slides = [...document.querySelectorAll('.ytShortsCarouselCarouselItem, ytm-reel-video-renderer, ytd-reel-video-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model')];
+              if (!slides.length) {
+                slides = [...document.querySelectorAll('video')].map(function(v) {
+                  return v.closest('ytm-reel-video-renderer, ytd-reel-video-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model') || v.parentElement || v;
+                }).filter(Boolean);
+              }
               if (!slides.length) return;
               const midY = window.innerHeight / 2;
               let activeIdx = 0;
@@ -496,14 +503,24 @@ enum AdBlockEngine {
                 if (dist < bestDist) { bestDist = dist; activeIdx = idx; }
               });
               slides.forEach((sl, idx) => {
-                const vid = sl.querySelector('video');
+                const vid = sl.querySelector ? sl.querySelector('video') : null;
                 const delta = idx - activeIdx;
-                if (Math.abs(delta) > 1 && vid) {
+                if (!vid) return;
+                if (idx === activeIdx) {
+                  // The visible short must be playing: this is what makes the feed feel instant.
+                  try {
+                    vid.preload = 'auto';
+                    if (vid.paused && document.visibilityState !== 'hidden') {
+                      const p = vid.play();
+                      if (p && typeof p.catch === 'function') p.catch(function() {});
+                    }
+                  } catch (e) {}
+                } else if (Math.abs(delta) > 1) {
                   try {
                     if (!vid.paused) vid.pause();
                     vid.preload = 'none';
                   } catch (e) {}
-                } else if (delta === 1 && vid) {
+                } else if (delta === 1) {
                   try { vid.preload = 'auto'; } catch (e) {}
                 }
               });
@@ -629,6 +646,7 @@ enum AdBlockEngine {
                 } else if (isShorts) {
                   send({ type: 'enterShorts' });
                   setTimeout(manageShortsSlides, 260);
+                  setTimeout(manageShortsSlides, 900);
                   setTimeout(() => applyWebQuality(window.__lumenConfig.preferredQuality), 450);
                 } else {
                   send({ type: 'leaveWatch' });
