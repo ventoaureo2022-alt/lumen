@@ -38,13 +38,15 @@ func playbackCheck(label: String, plan: LumenPlaybackPlan, builder: LumenItemBui
         if !becameReady {
             return (false, "item never became ready (status unknown, route=\(built.route))")
         }
-        let duration = item.duration.seconds
+        let rawDuration = item.duration.seconds
+        let duration = rawDuration.isFinite && rawDuration > 20 ? rawDuration : plan.lengthSeconds
         player.play()
         let advanced = waitUntil(20) { player.currentTime().seconds > 1.0 }
         if !advanced {
             return (false, "playback did not advance (t=\(player.currentTime().seconds), duration=\(duration))")
         }
-        let target = duration.isFinite && duration > 20 ? duration * 0.5 : 10
+        // Seek with the metadata duration: the composition path may misreport its own.
+        let target = plan.lengthSeconds > 20 ? plan.lengthSeconds * 0.5 : 10
         // The 1-arg seek resolves to the async overload inside an async context.
         _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
         let seeked = waitUntil(15) { abs(player.currentTime().seconds - target) < 6 }

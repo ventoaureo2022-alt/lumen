@@ -335,11 +335,28 @@ final class LumenPlayerEngine: ObservableObject {
         }
     }
 
+    private func adoptDuration(_ observed: Double) {
+        guard observed > 0, observed.isFinite else { return }
+        // A composition of two remote assets can misreport its duration (seen: doubled).
+        // Trust the metadata whenever the item disagrees by more than 25%.
+        if let expected = plan?.lengthSeconds, expected > 30 {
+            let ratio = observed / expected
+            if ratio < 0.75 || ratio > 1.25 {
+                if abs(duration - expected) > 1 {
+                    diag.log("player", "duracion del item \(Int(observed))s no cuadra con metadata \(Int(expected))s; se mantiene la metadata", isError: true)
+                }
+                duration = expected
+                return
+            }
+        }
+        if abs(duration - observed) > 0.5 { duration = observed }
+    }
+
     private func itemStatusChanged(_ item: AVPlayerItem) {
         switch item.status {
         case .readyToPlay:
             if item.duration.isNumeric, item.duration.seconds > 0, !isLive {
-                duration = item.duration.seconds
+                adoptDuration(item.duration.seconds)
             }
             let presentation = item.presentationSize
             if presentation.width > 0, presentation.height > 0 {
@@ -394,7 +411,7 @@ final class LumenPlayerEngine: ObservableObject {
             currentTime = seconds
         }
         if !isLive, let item = player.currentItem, item.duration.isNumeric, item.duration.seconds > 0 {
-            duration = item.duration.seconds
+            adoptDuration(item.duration.seconds)
             if let range = item.loadedTimeRanges.last?.timeRangeValue {
                 let loaded = CMTimeGetSeconds(CMTimeAdd(range.start, range.duration))
                 bufferedFraction = max(0, min(1, loaded / duration))

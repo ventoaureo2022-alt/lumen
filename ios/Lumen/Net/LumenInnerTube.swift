@@ -119,6 +119,8 @@ actor LumenInnerTube {
             "X-YouTube-Client-Version": client.version,
             "Accept-Language": LumenClients.acceptLanguage,
             "Origin": "https://www.youtube.com",
+            // EU consent cookie: without it some regions answer 400 on the WEB client.
+            "Cookie": "SOCS=CAI",
         ]
         if let visitor = visitorData {
             headers["X-Goog-Visitor-Id"] = visitor
@@ -194,26 +196,38 @@ actor LumenInnerTube {
 
     // MARK: metadata
 
-    private func metadataBody(extra: [String: Any]) -> [String: Any] {
-        var body = contextPayload(for: webClient)
-        for (key, value) in extra { body[key] = value }
-        return body
+    /// Metadata endpoints: try WEB first (small payloads), then ANDROID.
+    /// The WEB client occasionally answers 400 depending on region/IP; the fallback keeps
+    /// search, channels and related working instead of breaking the whole app.
+    private func postMetadata(_ path: String, extra: [String: Any], label: String) async throws -> LumenJSON {
+        var lastError: Error = LumenError.parse("sin cliente de metadatos")
+        for client in [webClient, androidClient] {
+            do {
+                var body = contextPayload(for: client)
+                for (key, value) in extra { body[key] = value }
+                return try await post(path, client: client, body: body, label: "\(label)[\(client.id)]")
+            } catch {
+                lastError = error
+                diag.log("innertube", "\(label) fallo con \(client.id): \(error.localizedDescription)", isError: true)
+            }
+        }
+        throw lastError
     }
 
     func search(_ query: String) async throws -> LumenFeedPage {
         await ensureVisitorData()
-        let json = try await post("search", client: webClient, body: metadataBody(extra: ["query": query]), label: "search")
+        let json = try await postMetadata("search", extra: ["query": query], label: "search")
         return LumenFeedParser.page(from: json)
     }
 
     func searchMore(continuation: String) async throws -> LumenFeedPage {
-        let json = try await post("search", client: webClient, body: metadataBody(extra: ["continuation": continuation]), label: "search+")
+        let json = try await postMetadata("search", extra: ["continuation": continuation], label: "search+")
         return LumenFeedParser.page(from: json)
     }
 
     func related(videoId: String) async throws -> LumenFeedPage {
         await ensureVisitorData()
-        let json = try await post("next", client: webClient, body: metadataBody(extra: ["videoId": videoId]), label: "next")
+        let json = try await postMetadata("next", extra: ["videoId": videoId], label: "next")
         return LumenFeedParser.page(from: json)
     }
 
@@ -221,15 +235,15 @@ actor LumenInnerTube {
         await ensureVisitorData()
         // EgZ2aWRlb3M= -> videos tab, EgZzaG9ydHM= -> shorts tab
         let params = shorts ? "EgZzaG9ydHM%3D" : "EgZ2aWRlb3M%3D"
-        let json = try await post("browse", client: webClient, body: metadataBody(extra: [
+        let json = try await postMetadata("browse", extra: [
             "browseId": channelId,
             "params": params,
-        ]), label: shorts ? "browse[shorts]" : "browse[videos]")
+        ], label: shorts ? "browse[shorts]" : "browse[videos]")
         return LumenFeedParser.page(from: json)
     }
 
     func browseMore(continuation: String) async throws -> LumenFeedPage {
-        let json = try await post("browse", client: webClient, body: metadataBody(extra: ["continuation": continuation]), label: "browse+")
+        let json = try await postMetadata("browse", extra: ["continuation": continuation], label: "browse+")
         return LumenFeedParser.page(from: json)
     }
 
@@ -281,10 +295,10 @@ actor LumenInnerTube {
         }
 
         await ensureVisitorData()
-        let json = try await post("search", client: webClient, body: metadataBody(extra: [
+        let json = try await postMetadata("search", extra: [
             "query": trimmed,
             "params": "EgIQAg%3D%3D", // channels filter
-        ]), label: "search[channels]")
+        ], label: "search[channels]")
         let channels = LumenFeedParser.channels(from: json, limit: 6)
         guard let first = channels.first else { throw LumenError.parse("no se encontro el canal") }
         return first
