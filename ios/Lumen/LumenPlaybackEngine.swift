@@ -109,6 +109,9 @@ final class LumenPlaybackEngine: ObservableObject {
     @Published var currentChannelId: String = ""
     @Published var currentChannelHandle: String = ""
     @Published var currentChannelAvatar: String = ""
+    /// Creator-defined chapter markers (timeline segments). Empty when YouTube refused or the
+    /// video has no chapters; the scrubber simply shows no segment strip in that case.
+    @Published var chapters: [LumenChapter] = []
 
     @Published var selectedQuality: LumenQuality = .p720
     @Published var activeQualityBadge: String = LumenPlaybackEngine.autoQualityBadge
@@ -159,6 +162,7 @@ final class LumenPlaybackEngine: ObservableObject {
     private var sponsorSegments: [LumenSponsorSegment] = []
     private var skippedSponsorStarts: Set<Int> = []
     private var sponsorTask: Task<Void, Never>?
+    private var chapterTask: Task<Void, Never>?
     private var nowPlayingArtwork: MPMediaItemArtwork?
     private var lastNowPlayingSync: Date = .distantPast
     private var lastHistoryRecordTime: Double = -10
@@ -212,6 +216,14 @@ final class LumenPlaybackEngine: ObservableObject {
     var isExpanded: Bool { mode == .expanded }
     var isFullscreen: Bool { mode == .fullscreen }
     var showsExpandedSurface: Bool { mode == .expanded || mode == .fullscreen }
+    /// Title of the chapter the current position sits inside, or "" when the video has no chapters.
+    var currentChapterTitle: String {
+        guard !chapters.isEmpty else { return "" }
+        let t = max(clock.currentTime, 0)
+        var current = chapters.first?.title ?? ""
+        for ch in chapters where t >= ch.start { current = ch.title }
+        return current
+    }
 
     private init() {
         LumenAudioSession.shared.configureIfNeeded()
@@ -226,6 +238,7 @@ final class LumenPlaybackEngine: ObservableObject {
         lifecycleObservers.forEach { NotificationCenter.default.removeObserver($0) }
         watchdogTimer?.invalidate()
         sponsorTask?.cancel()
+        chapterTask?.cancel()
         // Never touch UIApplication from a nonisolated deinit synchronously.
         let pendingTask = backgroundTaskId
         backgroundTaskId = .invalid
@@ -586,6 +599,7 @@ final class LumenPlaybackEngine: ObservableObject {
         lastHistoryRecordTime = -10
         skippedSponsorStarts.removeAll()
         sponsorSegments.removeAll()
+        chapters.removeAll()
         nowPlayingArtwork = nil
         playbackNotice = nil
         embedBlockedVideoId = nil
@@ -628,8 +642,9 @@ final class LumenPlaybackEngine: ObservableObject {
             onToast?("Reanudando en \(Self.formatCompactTime(resumeSec))")
         }
 
-        // Parallel non-blocking SponsorBlock + Lock-Screen artwork + oEmbed metadata fetch
+        // Parallel non-blocking SponsorBlock + Lock-Screen artwork + oEmbed metadata + chapters fetch
         fetchSponsorSegments(videoId: cleanId)
+        fetchChapters(videoId: cleanId)
         fetchArtworkAndMetadata(videoId: cleanId)
         updateNowPlaying(forcePaused: false)
     }
@@ -855,6 +870,10 @@ final class LumenPlaybackEngine: ObservableObject {
         pageGesturesAlive = false
         scrubBaseTime = 0
         scrubPreviewTime = nil
+        skippedSponsorStarts.removeAll()
+        sponsorSegments.removeAll()
+        chapters.removeAll()
+        chapterTask?.cancel()
         cancelPlaybackSupervision()
         needsUserPlayTap = false
         bootstrappedCurrentVideo = false
@@ -1104,16 +1123,23 @@ final class LumenPlaybackEngine: ObservableObject {
         LumenDiag.log("speedBoost \(label) base=\(playbackRate)")
     }
 
-    /// Swipe down = the natural "minimize" gesture, in-app only. It never opens the floating window:
-    /// leaving the app is what asks iOS for PiP, and the mini player is the guaranteed in-app path.
+    /// Swipe down = PiP. The page already called `webkitSetPresentationMode` inside a real touchend,
+    /// which is the only place WebKit grants user activation. Native only verifies the result and
+    /// falls back to the in-app mini player if PiP was refused, so the swipe is never a dead gesture.
     private func handleSwipeDownGesture() {
-        // A downward swipe is the natural "minimize" gesture and must NEVER pop the PiP window:
-        // users leave the player this way all the time and the floating window was intrusive.
+        // In fullscreen a downward swipe means "leave fullscreen" (predictable), not "start PiP".
         if mode == .fullscreen {
             exitFullscreen()
             return
         }
-        minimizeToMini()
+        startCompactPiP(fromPageGesture: true)
+        // Give WebKit + our verification chain (~1.05 s) time to confirm PiP before falling back.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            guard let self = self else { return }
+            if !self.isPiPActive && self.mode != .mini && self.mode != .hidden && self.mode != .pip {
+                self.minimizeToMini()
+            }
+        }
     }
 
     // MARK: - Wiring Bidirectional LumenEmbedEngine Callbacks
@@ -1448,6 +1474,21 @@ final class LumenPlaybackEngine: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self = self, self.currentVideoId == videoId else { return }
                 self.sponsorSegments = segs
+            }
+        }
+    }
+
+    private func fetchChapters(videoId: String) {
+        chapterTask?.cancel()
+        chapterTask = Task { [weak self] in
+            let chaps = await LumenChapterClient.fetchChapters(videoId: videoId)
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self = self, self.currentVideoId == videoId else { return }
+                self.chapters = chaps
+                if !chaps.isEmpty {
+                    LumenDiag.log("chapters loaded \(chaps.count)")
+                }
             }
         }
     }

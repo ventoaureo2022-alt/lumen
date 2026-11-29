@@ -1,7 +1,7 @@
 # Lumen — Guía funcional (v5.1.0)
 
 Cliente personal de YouTube sin anuncios. Repositorio: `ventoaureo2022-alt/lumen`.
-Última build publicada: **5.1.0 (build 47)** · Release: `v5.1-ios` · `Lumen.ipa` sin firmar para Sideloadly.
+Última build publicada: **5.1.0 (build 48)** · Release: `v5.1-ios` · `Lumen.ipa` sin firmar para Sideloadly.
 
 ## Arquitectura en una página
 
@@ -23,7 +23,7 @@ Cliente personal de YouTube sin anuncios. Repositorio: `ventoaureo2022-alt/lumen
 | Toque | Mostrar / ocultar HUD |
 | Doble toque izquierda / derecha | −10 s / +10 s |
 | Deslizar arriba | Pantalla completa |
-| Deslizar abajo | Mini reproductor (nunca PiP) |
+| Deslizar abajo | PiP (si WebKit lo concede; si no, mini reproductor) |
 | **Mantener pulsado** | **2× mientras mantienes** (al soltar vuelve a la velocidad elegida) |
 | Salir de la app (gesto Home) | PiP automático del sistema si iOS lo concede (línea `autoPiP …` en Diagnóstico) |
 | Bloquear la app | Sin PiP; se guarda el segundo exacto |
@@ -42,6 +42,7 @@ rechaza el PiP solicitado desde nativo (`fullscreenPermitted` exige gesto en el 
 | Calidad | Envía la petición a la IFrame API y **muestra la resolución real** del decoder (`Auto` cuando decide AVFoundation) |
 | Velocidad | `setPlaybackRate` del player |
 | SponsorBlock | Salta patrocinadores con la API pública |
+| Capítulos | Lee los marcadores de capítulo del creador (`ytInitialPlayerResponse`) y los pinta como segmentos sobre la barra de progreso; degrada a "sin capítulos" si YouTube los niega |
 | PiP al salir de la app | Pide al sistema PiP automático al pasar a segundo plano; sin gesto no hay PiP garantizable |
 | Audio del navegador en segundo plano | Gobierna los manejadores de visibilidad de la página web |
 | Temporizador | Pausa la reproducción al agotarse |

@@ -962,8 +962,10 @@ enum LumenEmbedConfig {
                 }
                 if (panOrient === -1 && dt < 800) {
                   if (dy > 70) {
-                    // Downward swipe = in-app gesture only. It must NEVER hijack the floating window:
-                    // leaving the app is what asks iOS for PiP (system automatic PiP).
+                    // Swipe down = PiP. Real user activation lives here: request PiP synchronously
+                    // inside the touchend handler (WebKit only honours it from an in-page gesture),
+                    // then tell native to verify the result and fall back to the mini player.
+                    performPiP();
                     post({ type: 'gesture', action: 'swipeDown', value: 0 });
                     return;
                   }
@@ -1134,5 +1136,114 @@ enum LumenSponsorBlockClient {
         } catch {
             return []
         }
+    }
+}
+
+// MARK: - Best-Effort YouTube Chapters (Creator Timeline Segments)
+
+struct LumenChapter: Equatable {
+    let start: Double
+    let title: String
+}
+
+enum LumenChapterClient {
+    /// Fetches the creator-defined chapter markers by reading the watch page's
+    /// `ytInitialPlayerResponse`. No API key and no login are needed; when YouTube refuses
+    /// (consent wall, rate limit) this returns an empty list and the UI simply shows no chapters.
+    static func fetchChapters(videoId: String) async -> [LumenChapter] {
+        guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") else { return [] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5.0
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("CONSENT=YES+cb; SOCS=CAI", forHTTPHeaderField: "Cookie")
+        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let html = String(data: data, encoding: .utf8) else { return [] }
+            return parseChapters(from: html)
+        } catch {
+            return []
+        }
+    }
+
+    private static func parseChapters(from html: String) -> [LumenChapter] {
+        guard let json = extractInitialPlayerResponse(from: html) else { return [] }
+        return chapters(from: json)
+    }
+
+    private static func extractInitialPlayerResponse(from html: String) -> [String: Any]? {
+        guard let marker = html.range(of: "ytInitialPlayerResponse") else { return nil }
+        var idx = marker.upperBound
+        while idx < html.endIndex {
+            if html[idx] == "=" {
+                idx = html.index(after: idx)
+                break
+            }
+            idx = html.index(after: idx)
+        }
+        while idx < html.endIndex, html[idx] == " " || html[idx] == "\n" || html[idx] == "\t" {
+            idx = html.index(after: idx)
+        }
+        guard idx < html.endIndex, html[idx] == "{" else { return nil }
+        guard let data = extractBalancedJSON(html, from: idx) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private static func extractBalancedJSON(_ s: String, from start: String.Index) -> Data? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var idx = start
+        while idx < s.endIndex {
+            let ch = s[idx]
+            if inString {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+            } else {
+                switch ch {
+                case "\"": inString = true
+                case "{", "[": depth += 1
+                case "}", "]":
+                    depth -= 1
+                    if depth == 0 {
+                        let end = s.index(after: idx)
+                        return s[start..<end].data(using: .utf8)
+                    }
+                default: break
+                }
+            }
+            idx = s.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func chapters(from json: [String: Any]) -> [LumenChapter] {
+        guard let overlays = json["playerOverlays"] as? [String: Any],
+              let por = overlays["playerOverlayRenderer"] as? [String: Any],
+              let dpb = por["decoratedPlayerBarRenderer"] as? [String: Any],
+              let dpb2 = dpb["decoratedPlayerBarRenderer"] as? [String: Any],
+              let pb = dpb2["playerBar"] as? [String: Any],
+              let mmpb = pb["multiMarkersPlayerBarRenderer"] as? [String: Any],
+              let markersMap = mmpb["markersMap"] as? [[String: Any]],
+              let first = markersMap.first,
+              let value = first["value"] as? [String: Any],
+              let chapterArr = value["chapters"] as? [[String: Any]] else { return [] }
+
+        var result: [LumenChapter] = []
+        for item in chapterArr {
+            guard let renderer = item["chapterRenderer"] as? [String: Any],
+                  let titleObj = renderer["title"] as? [String: Any] else { continue }
+            var title = titleObj["simpleText"] as? String ?? ""
+            if title.isEmpty, let runs = titleObj["runs"] as? [[String: Any]], let firstRun = runs.first {
+                title = firstRun["text"] as? String ?? ""
+            }
+            guard !title.isEmpty,
+                  let ms = renderer["timeRangeStartMillis"] as? NSNumber else { continue }
+            result.append(LumenChapter(start: ms.doubleValue / 1000.0, title: title))
+        }
+        result.sort { $0.start < $1.start }
+        return result
     }
 }

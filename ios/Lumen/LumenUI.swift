@@ -321,6 +321,7 @@ private struct LumenBottomControlsBar: View {
     let activeQualityBadge: String
     let selectedQuality: LumenQuality
     let availableQualities: [LumenQuality]
+    let chapters: [LumenChapter]
     let coralStart: Color
     let coralEnd: Color
     let onSeek: (Double) -> Void
@@ -333,7 +334,20 @@ private struct LumenBottomControlsBar: View {
     @State private var scrubValue: Double = 0
 
     var body: some View {
-        HStack(spacing: isCompact ? 7 : 10) {
+        VStack(spacing: 4) {
+            if chapters.count > 1 {
+                VStack(spacing: 3) {
+                    HStack(spacing: 0) {
+                        Text(currentChapterTitle)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.85))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    chapterStrip
+                }
+            }
+            HStack(spacing: isCompact ? 7 : 10) {
             Text(formatTime(isScrubbing ? scrubValue : clock.currentTime))
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundColor(.white.opacity(0.95))
@@ -421,7 +435,38 @@ private struct LumenBottomControlsBar: View {
                     .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.85))
             }
             .accessibilityLabel(isFullscreen ? "Salir de pantalla completa" : "Pantalla completa")
+            }
         }
+    }
+
+    private var currentChapterTitle: String {
+        guard !chapters.isEmpty else { return "" }
+        let t = max(clock.currentTime, 0)
+        var title = chapters.first?.title ?? ""
+        for ch in chapters where t >= ch.start { title = ch.title }
+        return title
+    }
+
+    private var chapterStrip: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            let dur = max(clock.duration, 1)
+            let t = max(clock.currentTime, 0)
+            HStack(spacing: 1) {
+                ForEach(0..<chapters.count, id: \.self) { idx in
+                    let ch = chapters[idx]
+                    let next = (idx + 1 < chapters.count) ? chapters[idx + 1].start : dur
+                    let segStart = min(max(0, ch.start), dur)
+                    let segEnd = min(max(next, segStart + 0.01), dur)
+                    let segW = max(0, w * CGFloat((segEnd - segStart) / dur))
+                    let isActive = t >= ch.start && t < next
+                    Capsule()
+                        .fill(isActive ? coralStart : Color.white.opacity(0.18))
+                        .frame(width: segW, height: 3)
+                }
+            }
+        }
+        .frame(height: 3)
     }
 
     private func formatTime(_ seconds: Double) -> String {
@@ -890,6 +935,7 @@ struct LumenPlayerView: View {
                     activeQualityBadge: engine.activeQualityBadge,
                     selectedQuality: engine.selectedQuality,
                     availableQualities: engine.availableQualities,
+                    chapters: engine.chapters,
                     coralStart: coralStart,
                     coralEnd: coralEnd,
                     onSeek: { sec in
