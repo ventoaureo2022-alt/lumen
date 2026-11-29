@@ -24,6 +24,9 @@ struct ContentView: View {
     @ObservedObject private var localStore = LumenLocalStore.shared
     @FocusState private var searchFieldFocused: Bool
     @Namespace private var dockNamespace
+    /// Once a video has been opened the player layer stays mounted forever (opacity 0 when hidden)
+    /// so the WKWebView is never moved between containers.
+    @State private var playerMounted = false
 
     private let obsidianBg = Color(red: 0.031, green: 0.035, blue: 0.055)
     private let coralStart = Color(red: 1.0, green: 0.37, blue: 0.23)
@@ -39,6 +42,51 @@ struct ContentView: View {
             // Only this backstop and the fullscreen canvas (layer 2) may ignore the safe area;
             // every layout container below strictly respects it.
             obsidianBg.ignoresSafeArea()
+
+            // SINGLE PLAYER INSTANCE (host + HUD). Mounted once and never unmounted: reparenting a
+            // WKWebView between containers corrupts UIKit's gesture graph and makes PiP abort with
+            // "Invalid parameter not satisfying: targetNode". Only its frame/position changes.
+            if playerMounted {
+                GeometryReader { winGeo in
+                    let w = winGeo.size.width
+                    let h = winGeo.size.height
+                    let insets = WindowSafeInsets.current()
+                    let safeW = max(1, w - insets.leading - insets.trailing)
+                    let safeH = max(1, h - insets.top - insets.bottom)
+                    let compactW = safeW <= 390
+                    let inlineH = min((safeW * 9.0 / 16.0).rounded(), (safeH * 0.42).rounded())
+                    let dockH: CGFloat = compactW ? 58 : 62
+                    let dockOffset: CGFloat = dockH + 8 + 10
+                    let miniW = max(260, safeW - (compactW ? 24 : 32))
+                    let miniH: CGFloat = 58
+                    let rect: CGRect = {
+                        if engine.isFullscreen { return CGRect(x: 0, y: 0, width: w, height: h) }
+                        if engine.isMini {
+                            return CGRect(x: insets.leading + (safeW - miniW) / 2,
+                                          y: insets.top + safeH - dockOffset - miniH,
+                                          width: miniW,
+                                          height: miniH)
+                        }
+                        return CGRect(x: insets.leading, y: insets.top, width: safeW, height: inlineH)
+                    }()
+                    LumenPlayerView(
+                        model: model,
+                        engine: engine,
+                        localStore: localStore,
+                        containerSize: engine.isFullscreen ? CGSize(width: w, height: h) : CGSize(width: safeW, height: safeH),
+                        fullscreenSafeInsets: insets,
+                        inlineHeight: engine.isFullscreen ? h : inlineH,
+                        dockTotalBottomOffset: 0,
+                        isCompactWidth: compactW
+                    )
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+                    .opacity(engine.isVisible ? 1 : 0)
+                    .allowsHitTesting(engine.isVisible)
+                }
+                .ignoresSafeArea()
+                .zIndex(60)
+            }
 
             // LAYER 1: Portrait / Normal App Workspace — NATIVELY RESPECTS HARDWARE SAFE AREA (NO .ignoresSafeArea()!)
             // iOS guarantees y = 0 here is strictly BELOW the clock, Dynamic Island, and battery on every iPhone.
@@ -123,28 +171,8 @@ struct ContentView: View {
                         .zIndex(40)
                     }
 
-                    // 4. Portrait / Mini LumenPlayerView (Strictly below Safe Area in Expanded!)
-                    if engine.isVisible && !isFullscreen && (!model.isShortsRoute || isExpandedSurface) {
-                        VStack(spacing: 0) {
-                            if isMini {
-                                Spacer(minLength: 0)
-                            }
-                            LumenPlayerView(
-                                model: model,
-                                engine: engine,
-                                localStore: localStore,
-                                containerSize: CGSize(width: safeW, height: safeH),
-                                fullscreenSafeInsets: safeGeo.safeAreaInsets,
-                                inlineHeight: inlineHeight,
-                                dockTotalBottomOffset: dockTotalOffset,
-                                isCompactWidth: isCompactWidth
-                            )
-                            if isExpandedSurface {
-                                Spacer(minLength: 0)
-                            }
-                        }
-                        .zIndex(50)
-                    }
+                    // 4. (Player removed from Layer 1: the single player instance lives at the root
+                    //     of this ZStack so the WKWebView is never reparented between containers.)
 
                     // 5. Native Apple Liquid Glass Floating Bottom Dock
                     if showDock {
@@ -160,8 +188,8 @@ struct ContentView: View {
                         .zIndex(45)
                     }
 
-                    // 6. Liquid Glass Toast (Portrait)
-                    if !isFullscreen, let toast = model.toastMessage {
+                    // 6. Liquid Glass Toast (only when no player is mounted; otherwise the root toast shows)
+                    if !engine.isVisible, let toast = model.toastMessage {
                         toastPill(toast)
                             .padding(.top, showTopBar ? topBarHeight + 8 : 10)
                             .zIndex(95)
@@ -180,33 +208,32 @@ struct ContentView: View {
             .opacity(engine.isFullscreen ? 0 : 1)
             .allowsHitTesting(!engine.isFullscreen)
 
-            // LAYER 2: Edge-to-Edge Fullscreen OLED Canvas (ONLY when engine.isFullscreen)
-            if engine.isFullscreen {
-                GeometryReader { fsGeo in
-                    ZStack(alignment: .top) {
-                        Color.black
-                        LumenPlayerView(
-                            model: model,
-                            engine: engine,
-                            localStore: localStore,
-                            containerSize: fsGeo.size,
-                            fullscreenSafeInsets: WindowSafeInsets.current(),
-                            inlineHeight: fsGeo.size.height,
-                            dockTotalBottomOffset: 0,
-                            isCompactWidth: min(fsGeo.size.width, fsGeo.size.height) <= 390
-                        )
-                        if let toast = model.toastMessage {
-                            toastPill(toast)
-                                .padding(.top, 26)
-                                .zIndex(95)
-                        }
+            // LAYER 2: a single root-level toast that stays above the player (whose own zIndex is 60).
+            if let toast = model.toastMessage {
+                GeometryReader { tGeo in
+                    let insets = WindowSafeInsets.current()
+                    let safeW = max(1, tGeo.size.width - insets.leading - insets.trailing)
+                    let safeH = max(1, tGeo.size.height - insets.top - insets.bottom)
+                    let inlineH = min((safeW * 9.0 / 16.0).rounded(), (safeH * 0.42).rounded())
+                    let topPad: CGFloat = engine.isFullscreen
+                        ? 26
+                        : (engine.isVisible ? insets.top + inlineH + 8 : insets.top + 58)
+                    VStack(spacing: 0) {
+                        toastPill(toast)
+                            .padding(.top, topPad)
+                        Spacer(minLength: 0)
                     }
+                    .frame(width: tGeo.size.width, height: tGeo.size.height)
                 }
                 .ignoresSafeArea()
-                .zIndex(100)
+                .allowsHitTesting(false)
+                .zIndex(95)
             }
         }
         .statusBarHidden(engine.isFullscreen)
+        .onChange(of: engine.isVisible) { visible in
+            if visible, !playerMounted { playerMounted = true }
+        }
         .onAppear { LumenPerf.markFirstFrame() }
         .sheet(isPresented: $model.showSettingsSheet) {
             SettingsSheet(model: model, localStore: localStore)
