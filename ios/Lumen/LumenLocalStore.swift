@@ -355,17 +355,17 @@ final class LumenLocalStore: ObservableObject {
                         }
                     }
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let store = self else { return }
                 let sorted = collected.sorted { $0.publishedAt > $1.publishedAt }
                 await MainActor.run {
-                    guard let self = self, !Task.isCancelled, self.feedRefreshGeneration == generation else {
+                    guard !Task.isCancelled, store.feedRefreshGeneration == generation else {
                         return
                     }
-                    let activeIds = Set(self.subscriptions.map { $0.channelId })
+                    let activeIds = Set(store.subscriptions.map { $0.channelId })
                     let filtered = sorted.filter { activeIds.contains($0.channelId) }
-                    self.subscriptionFeed = Array(filtered.prefix(maxVideos))
-                    self.isRefreshingFeed = false
-                    self.feedRefreshTask = nil
+                    store.subscriptionFeed = Array(filtered.prefix(maxVideos))
+                    store.isRefreshingFeed = false
+                    store.feedRefreshTask = nil
                 }
             }
         }
