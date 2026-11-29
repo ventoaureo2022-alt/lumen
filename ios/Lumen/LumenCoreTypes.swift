@@ -864,9 +864,9 @@ enum LumenEmbedConfig {
                   panOrient = (Math.abs(dx) > Math.abs(dy)) ? 1 : -1;
                 }
                 if (panActive && panOrient === 1) {
-                  scrubbing = true;
+                  /* no scrub */
                   moved = true;
-                  post({ type: 'gesture', action: 'scrub', value: Math.max(-1, Math.min(1, dx / W())) });
+                  /* drag-to-seek removed: it moved the video unexpectedly */
                 } else if (panActive) {
                   moved = true;
                 }
