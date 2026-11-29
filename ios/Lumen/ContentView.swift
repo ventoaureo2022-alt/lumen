@@ -593,14 +593,11 @@ struct SettingsSheet: View {
                     .pickerStyle(.navigationLink)
                 }
 
-                Section("Reproducción, Segundo Plano y PiP") {
-                    Toggle("PiP automático al salir de la app", isOn: $model.autoPiPEnabled)
-                        .onChange(of: model.autoPiPEnabled) { _ in model.syncConfig() }
-
+                Section("Reproducción y Segundo Plano") {
                     Toggle("Audio del navegador en segundo plano", isOn: $model.backgroundAudioEnabled)
                         .onChange(of: model.backgroundAudioEnabled) { _ in model.syncConfig() }
 
-                    Text("Gestos: toque = controles · doble toque = ±10 s · mantén pulsado = 2x · desliza arriba = pantalla completa · desliza abajo = PiP · salir de la app = PiP automático")
+                    Text("Gestos: toque = controles · doble toque = ±10 s · mantén pulsado = 2x · desliza arriba = pantalla completa · desliza abajo = PiP")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -618,21 +615,19 @@ struct SettingsSheet: View {
 
                 Section {
                     premiumStatus("Sin anuncios", "Activa", "rectangle.slash", .green)
-                    premiumStatus("PiP (deslizar abajo · salir de la app)", "Activa", "pip", .green)
+                    premiumStatus("PiP (deslizar abajo)", "Activa", "pip", .green)
                     premiumStatus("Capítulos del creador", "Activa", "list.bullet", .green)
                     premiumStatus("SponsorBlock", "Activa", "forward.end.alt", .green)
                     premiumStatus("Velocidad 0.25x–2x", "Activa", "speedometer", .green)
                     premiumStatus("Audio en segundo plano sin PiP", "Activa", "music.note", .green)
-                    premiumStatus("Suscripciones e historial reales",
-                                  model.isSignedIn ? "Activa" : "Requiere cuenta",
-                                  "person.crop.circle",
-                                  model.isSignedIn ? .green : .orange)
+                    premiumStatus("Historial local (este iPhone)", "Activa", "clock.arrow.circlepath", .green)
+                    premiumStatus("Suscripciones e historial de YouTube", "Según Google", "person.crop.circle", .orange)
                     premiumStatus("1080p sin límite (bitrate Premium)", "No disponible", "lock.fill", .red)
                     premiumStatus("Descargas offline", "No disponible", "arrow.down.circle", .red)
                 } header: {
                     Text("Funciones Premium (estado real)")
                 } footer: {
-                    Text("Activa = implementada · Requiere cuenta = inicia sesión en Cuenta de Google · No disponible = límite de YouTube Premium/DRM en una app web.")
+                    Text("Activa = funciona hoy · Según Google = el login dentro de la app puede estar bloqueado por Google · No disponible = límite de YouTube Premium/DRM en una app web.")
                         .font(.caption2)
                 }
 
@@ -726,7 +721,7 @@ struct SettingsSheet: View {
                             .buttonStyle(.borderless)
                         }
                     }
-                    Text("Al iniciar sesión verás tus suscripciones, tu historial y recomendaciones reales de tu cuenta.")
+                    Text("El login usa el navegador integrado. Google puede bloquearlo dentro de apps; si no aparecen tus datos, la sesión no llegó a YouTube.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                     Text("Lumen " + Self.appVersionString)

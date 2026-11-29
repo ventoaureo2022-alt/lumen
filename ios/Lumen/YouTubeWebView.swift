@@ -108,10 +108,14 @@ final class LumenWebModel: ObservableObject {
     /// One-shot guard so the "sign in to see real subscriptions" hint is not repeated all session.
     private var didWarnAboutSignIn = false
 
-    /// True when a native local tab (Suscripciones / Biblioteca) is displayed instead of browse WebView
+    /// True when a native local tab (Suscripciones / Biblioteca) is displayed instead of browse WebView.
+    /// Biblioteca (perfil) is ALWAYS native: the local history always works, while the web library needs
+    /// a Google session that Google often blocks inside apps.
     var showsNativeLocalTab: Bool {
+        guard !engine.showsExpandedSurface, isRootTabRoute else { return false }
+        if activeTab == .profile { return true }
         if isSignedIn { return false }
-        return !engine.showsExpandedSurface && (activeTab == .subscriptions || activeTab == .profile) && isRootTabRoute
+        return activeTab == .subscriptions
     }
 
     init() {
@@ -341,16 +345,17 @@ final class LumenWebModel: ObservableObject {
             engine.minimizeToMini()
         }
 
-        // Suscripciones & Biblioteca are native local SwiftUI views ONLY while signed out.
-        // With a real Google session they navigate to the genuine YouTube routes below.
-        if tab == .subscriptions || tab == .profile {
+        // Biblioteca (perfil) always shows the native local history: it works without any account and
+        // is what "Historial guardado" promises. The web library needs a Google session Google rarely
+        // allows inside apps, so it is never the primary path.
+        if tab == .profile { return }
+        // Suscripciones: native local feed while signed out; the genuine route once a session exists.
+        if tab == .subscriptions {
             if !isSignedIn {
-                if tab == .subscriptions {
-                    localStore.refreshSubscriptionFeed()
-                    if !didWarnAboutSignIn {
-                        didWarnAboutSignIn = true
-                        showToast("Inicia sesión en Ajustes → Cuenta de Google para ver tus suscripciones reales")
-                    }
+                localStore.refreshSubscriptionFeed()
+                if !didWarnAboutSignIn {
+                    didWarnAboutSignIn = true
+                    showToast("Inicia sesión en Ajustes → Cuenta de Google para ver tus suscripciones reales")
                 }
                 return
             }

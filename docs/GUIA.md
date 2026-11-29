@@ -1,7 +1,7 @@
 # Lumen — Guía funcional (v5.1.0)
 
 Cliente personal de YouTube sin anuncios. Repositorio: `ventoaureo2022-alt/lumen`.
-Última build publicada: **5.1.0 (build 54)** · Release: `v5.1-ios` · `Lumen.ipa` sin firmar para Sideloadly.
+Última build publicada: **5.1.0 (build 55)** · Release: `v5.1-ios` · `Lumen.ipa` sin firmar para Sideloadly.
 
 ## Arquitectura en una página
 
@@ -25,7 +25,7 @@ Cliente personal de YouTube sin anuncios. Repositorio: `ventoaureo2022-alt/lumen
 | Deslizar arriba | Pantalla completa |
 | Deslizar abajo | PiP (si WebKit lo concede; si no, mini reproductor) |
 | **Mantener pulsado** | **2× mientras mantienes** (al soltar vuelve a la velocidad elegida) |
-| Salir de la app (gesto Home) | PiP automático del sistema si iOS lo concede (línea `autoPiP …` en Diagnóstico) |
+| Salir de la app (gesto Home) | Sin PiP garantizado: WebKit exige gesto dentro de la página; solo el ajuste de iOS "Iniciar PiP automáticamente" puede moverlo |
 | Bloquear la app | Sin PiP; se guarda el segundo exacto |
 
 Los gestos se detectan **dentro de la página** (escudo `div#lumen-gesture-shield`, `pointer-events:auto`).
