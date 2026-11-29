@@ -127,17 +127,18 @@ final class LumenPlaybackEngine: ObservableObject {
     let clock = LumenPlaybackClock()
 
     // Owned immortal video engine (lives strictly outside SwiftUI)
-    private let embedEngine = LumenEmbedEngine()
-    private let watchdogEvaluator = LumenWatchdogEvaluator()
+    private var embedEngineStorage: LumenEmbedEngine?
 
-    // Configuration flags
-    var autoPiPEnabled: Bool = true
-    var sponsorBlockEnabled: Bool = true
-    var playbackRate: Double = 1.0
-    private(set) var shouldBePlaying: Bool = false
-
-    // Watchdog & PiP restoration state
-    private var embedState: LumenEmbedState = .unstarted
+    /// Created on first use. Spinning a WKWebView and compiling the content blocker at launch
+    /// is the most expensive thing Lumen does, and nothing plays until the user opens a video.
+    private var embedEngine: LumenEmbedEngine {
+        if let existing = embedEngineStorage { return existing }
+        let created = LumenEmbedEngine()
+        embedEngineStorage = created
+        LumenDiag.log("embed engine created lazily")
+        wireEmbedCallbacks(on: created)
+        return created
+    }
     private var watchdogTimer: Timer?
     private var bufferingSince: Date?
     private var lastProgressAt: Date = Date()
@@ -197,7 +198,7 @@ final class LumenPlaybackEngine: ObservableObject {
 
     private init() {
         LumenAudioSession.shared.configureIfNeeded()
-        wireEmbedCallbacks()
+        // callbacks are wired lazily with the engine
         setupRemoteCommands()
         installLifecycleObservers()
         startWatchdogTimer()
@@ -1037,8 +1038,8 @@ final class LumenPlaybackEngine: ObservableObject {
 
     // MARK: - Wiring Bidirectional LumenEmbedEngine Callbacks
 
-    private func wireEmbedCallbacks() {
-        embedEngine.onReady = { [weak self] _ in
+    private func wireEmbedCallbacks(on engine: LumenEmbedEngine) {
+        engine.onReady = { [weak self] _ in
             guard let self = self else { return }
             self.isLoading = false
             self.lastProgressAt = Date()
@@ -1053,7 +1054,7 @@ final class LumenPlaybackEngine: ObservableObject {
             }
         }
 
-        embedEngine.onStateChanged = { [weak self] state, _ in
+        engine.onStateChanged = { [weak self] state, _ in
             guard let self = self else { return }
             self.embedState = state
             switch state {
@@ -1096,7 +1097,7 @@ final class LumenPlaybackEngine: ObservableObject {
             }
         }
 
-        embedEngine.onTelemetry = { [weak self] currentTime, duration, buffered, state, qualityToken, availTokens, title, author, vid in
+        engine.onTelemetry = { [weak self] currentTime, duration, buffered, state, qualityToken, availTokens, title, author, vid in
             guard let self = self else { return }
             guard self.currentVideoId == nil || vid.isEmpty || vid == self.currentVideoId else { return }
 
@@ -1151,11 +1152,11 @@ final class LumenPlaybackEngine: ObservableObject {
             }
         }
 
-        embedEngine.onQualityReport = { [weak self] report in
+        engine.onQualityReport = { [weak self] report in
             self?.applyQualityReport(report)
         }
 
-        embedEngine.onPiPStateChanged = { [weak self] pipMode, videoPaused in
+        engine.onPiPStateChanged = { [weak self] pipMode, videoPaused in
             guard let self = self else { return }
             if pipMode == "picture-in-picture" {
                 self.isPiPActive = true
@@ -1171,7 +1172,7 @@ final class LumenPlaybackEngine: ObservableObject {
             }
         }
 
-        embedEngine.onError = { [weak self] code, vid in
+        engine.onError = { [weak self] code, vid in
             guard let self = self else { return }
             guard vid.isEmpty || self.currentVideoId == vid else { return }
             let id = vid.isEmpty ? (self.currentVideoId ?? "") : vid
@@ -1194,17 +1195,17 @@ final class LumenPlaybackEngine: ObservableObject {
             }
         }
 
-        embedEngine.onEmbedBlocked = { [weak self] blockedId, reason in
+        engine.onEmbedBlocked = { [weak self] blockedId, reason in
             guard let self = self else { return }
             guard self.currentVideoId == blockedId else { return }
             self.failPlayback(reason)
         }
 
-        embedEngine.onWebContentTerminated = { [weak self] in
+        engine.onWebContentTerminated = { [weak self] in
             self?.hardReloadCurrentVideo(after: 0.4)
         }
 
-        embedEngine.onBlackFrame = { [weak self] msg in
+        engine.onBlackFrame = { [weak self] msg in
             guard let self = self else { return }
             LumenDiag.log("blackFrame \(msg)")
             guard self.blackFrameRecoveries < 2, !self.isInBackground else { return }
@@ -1216,17 +1217,17 @@ final class LumenPlaybackEngine: ObservableObject {
             }
         }
 
-        embedEngine.onPiPFailed = { [weak self] reason in
+        engine.onPiPFailed = { [weak self] reason in
             guard let self = self else { return }
             LumenDiag.log("pip failed reason=\(reason)")
             self.failPiPEntry()
         }
 
-        embedEngine.onGesture = { [weak self] action, value in
+        engine.onGesture = { [weak self] action, value in
             self?.handlePageGesture(action, value)
         }
 
-        embedEngine.onDebugLog = { msg in
+        engine.onDebugLog = { msg in
             LumenDiag.log("embed \(msg)")
         }
     }
