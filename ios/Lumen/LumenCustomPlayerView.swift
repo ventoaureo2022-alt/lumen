@@ -3,52 +3,51 @@ import UIKit
 import AVKit
 import AVFoundation
 
-// MARK: - Clipped Native AVPlayerLayer Host View
+// MARK: - Lightweight Host View that Reparents the Singleton AVPlayerLayer Surface (Zero Destruction!)
 
-final class LumenPlayerLayerView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
+struct LumenVideoHostView: UIViewRepresentable {
+    let engine: LumenPlaybackEngine
+    let mode: LumenPlayerMode
+    let isAspectFill: Bool
 
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .black
-        clipsToBounds = true
-        playerLayer.videoGravity = .resizeAspect
+    func makeUIView(context: Context) -> HostContainerView {
+        let container = HostContainerView(frame: .zero)
+        engine.attachSurface(to: container)
+        return container
     }
 
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    func updateUIView(_ uiView: HostContainerView, context: Context) {
+        engine.attachSurface(to: uiView)
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        playerLayer.frame = bounds
-        CATransaction.commit()
+    final class HostContainerView: UIView {
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .black
+            clipsToBounds = true
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            for sub in subviews {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                sub.frame = bounds
+                CATransaction.commit()
+            }
+        }
     }
 }
 
-struct LumenAVPlayerSurface: UIViewRepresentable {
-    let manager: LumenPlayerManager
-    var autoPiP: Bool
+// MARK: - Fixed-Window-Space 120Hz Gesture Surface (ZERO Coordinate-Feedback Jitter!)
 
-    func makeUIView(context: Context) -> LumenPlayerLayerView {
-        let view = LumenPlayerLayerView(frame: .zero)
-        manager.attachPlayerLayerView(view)
-        return view
-    }
-
-    func updateUIView(_ uiView: LumenPlayerLayerView, context: Context) {
-        manager.attachPlayerLayerView(uiView)
-    }
-}
-
-// MARK: - Interactive UIKit Gesture Surface (120Hz Direct Finger Tracking + Left-Edge Pan + Double Tap)
-
-struct LumenGestureSurface: UIViewRepresentable {
-    var isEnabled: Bool
+struct LumenGestureOverlay: UIViewRepresentable {
+    var isPanEnabled: Bool
     var reserveBottomHeight: CGFloat
     var onSingleTap: () -> Void
     var onDoubleTapLeft: () -> Void
@@ -74,41 +73,36 @@ struct LumenGestureSurface: UIViewRepresentable {
         singleTap.delegate = context.coordinator
         singleTap.require(toFail: doubleTap)
 
-        let edgePan = UIScreenEdgePanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleEdgePan(_:)))
-        edgePan.edges = .left
-        edgePan.delegate = context.coordinator
-
+        // Single clean UIPanGestureRecognizer using FIXED WINDOW coordinates (no edgePan conflict or offset oscillation!)
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
-        pan.delegate = context.coordinator
+        pan.maximumNumberOfTouches = 1
         pan.cancelsTouchesInView = false
-        pan.require(toFail: edgePan)
+        pan.delegate = context.coordinator
 
         view.addGestureRecognizer(doubleTap)
         view.addGestureRecognizer(singleTap)
-        view.addGestureRecognizer(edgePan)
         view.addGestureRecognizer(pan)
 
         context.coordinator.panRecognizer = pan
-        context.coordinator.edgePanRecognizer = edgePan
         return view
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.parent = self
-        if context.coordinator.panRecognizer?.isEnabled != isEnabled {
-            context.coordinator.panRecognizer?.isEnabled = isEnabled
-        }
-        if context.coordinator.edgePanRecognizer?.isEnabled != isEnabled {
-            context.coordinator.edgePanRecognizer?.isEnabled = isEnabled
+        if context.coordinator.panRecognizer?.isEnabled != isPanEnabled {
+            context.coordinator.panRecognizer?.isEnabled = isPanEnabled
         }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var parent: LumenGestureSurface
+        var parent: LumenGestureOverlay
         weak var panRecognizer: UIPanGestureRecognizer?
-        weak var edgePanRecognizer: UIScreenEdgePanGestureRecognizer?
 
-        init(parent: LumenGestureSurface) {
+        private var panStartedFromLeftEdge = false
+        private var lockedHorizontalEdge = false
+        private var lockedVertical = false
+
+        init(parent: LumenGestureOverlay) {
             self.parent = parent
         }
 
@@ -127,28 +121,70 @@ struct LumenGestureSurface: UIViewRepresentable {
             }
         }
 
-        @objc func handleEdgePan(_ gr: UIScreenEdgePanGestureRecognizer) {
+        @objc func handlePan(_ gr: UIPanGestureRecognizer) {
             guard let view = gr.view else { return }
+            // ALWAYS measure translation & velocity in the stationary window space (NEVER the animated/scaled player view!)
+            let refView = view.window ?? view.superview ?? view
+            let translation = gr.translation(in: refView)
+            let velocity = gr.velocity(in: refView)
+
             switch gr.state {
+            case .began:
+                let startInWindow = gr.location(in: refView)
+                panStartedFromLeftEdge = startInWindow.x < 36
+                lockedHorizontalEdge = false
+                lockedVertical = false
+
             case .changed:
-                parent.onPanChanged(gr.translation(in: view), true)
+                if !lockedHorizontalEdge && !lockedVertical {
+                    if abs(translation.x) > 8 || abs(translation.y) > 8 {
+                        if panStartedFromLeftEdge && translation.x > 0 && abs(translation.x) >= abs(translation.y) * 0.85 {
+                            lockedHorizontalEdge = true
+                        } else if abs(translation.y) >= abs(translation.x) * 0.85 {
+                            lockedVertical = true
+                        }
+                    }
+                }
+                if lockedHorizontalEdge {
+                    parent.onPanChanged(CGPoint(x: max(0, translation.x), y: 0), true)
+                } else if lockedVertical {
+                    parent.onPanChanged(CGPoint(x: 0, y: translation.y), false)
+                }
+
             case .ended, .cancelled, .failed:
-                parent.onPanEnded(gr.translation(in: view), gr.velocity(in: view), true)
+                let isEdge = lockedHorizontalEdge
+                let finalTranslation = isEdge
+                    ? CGPoint(x: max(0, translation.x), y: 0)
+                    : (lockedVertical ? CGPoint(x: 0, y: translation.y) : .zero)
+                let finalVelocity = isEdge
+                    ? CGPoint(x: velocity.x, y: 0)
+                    : (lockedVertical ? CGPoint(x: 0, y: velocity.y) : .zero)
+                lockedHorizontalEdge = false
+                lockedVertical = false
+                panStartedFromLeftEdge = false
+                parent.onPanEnded(finalTranslation, finalVelocity, isEdge)
+
             default:
                 break
             }
         }
 
-        @objc func handlePan(_ gr: UIPanGestureRecognizer) {
-            guard let view = gr.view else { return }
-            switch gr.state {
-            case .changed:
-                parent.onPanChanged(gr.translation(in: view), false)
-            case .ended, .cancelled, .failed:
-                parent.onPanEnded(gr.translation(in: view), gr.velocity(in: view), false)
-            default:
-                break
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer, let view = pan.view else {
+                return true
             }
+            guard parent.isPanEnabled else { return false }
+            let loc = pan.location(in: view)
+            // Keep bottom scrubber row & quality menu completely free of pan interference
+            if parent.reserveBottomHeight > 0 && view.bounds.height > 120 && loc.y > view.bounds.height - parent.reserveBottomHeight {
+                return false
+            }
+            let refView = view.window ?? view
+            let startInWin = pan.location(in: refView)
+            let vel = pan.velocity(in: refView)
+            let isLeftEdge = startInWin.x < 36 && vel.x > 0
+            let isVertical = abs(vel.y) >= abs(vel.x) * 0.75
+            return isVertical || isLeftEdge
         }
 
         func gestureRecognizer(
@@ -156,29 +192,14 @@ struct LumenGestureSurface: UIViewRepresentable {
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
             if otherGestureRecognizer.view is UISlider { return false }
-            return true
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard parent.isEnabled else { return false }
-            if let pan = gestureRecognizer as? UIPanGestureRecognizer,
-               !(gestureRecognizer is UIScreenEdgePanGestureRecognizer),
-               let view = pan.view {
-                let loc = pan.location(in: view)
-                if parent.reserveBottomHeight > 0 && view.bounds.height > 120 && loc.y > view.bounds.height - parent.reserveBottomHeight {
-                    return false
-                }
-                let vel = pan.velocity(in: view)
-                return abs(vel.y) > abs(vel.x) * 0.65 || loc.x < 34
-            }
-            return true
+            return false
         }
     }
 }
 
-// MARK: - Native AirPlay Route Picker Button
+// MARK: - Native AirPlay Picker
 
-struct AirPlayButton: UIViewRepresentable {
+struct LumenAirPlayButton: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView(frame: .zero)
         picker.tintColor = .white
@@ -190,14 +211,21 @@ struct AirPlayButton: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
-// MARK: - Isolated High-Frequency Scrubber & Mini Progress Bar (Zero Parent Redraws!)
+// MARK: - Isolated High-Frequency Bottom Bar (Scrubber + Bottom-Right Quality Pill + Fullscreen Button)
 
-private struct LumenScrubberRow: View {
+private struct LumenBottomControlsBar: View {
     @ObservedObject var clock: LumenPlaybackClock
     @Binding var isScrubbing: Bool
     let isFullscreen: Bool
+    let isCompact: Bool
+    let activeQualityBadge: String
+    let preferredQuality: LumenQuality
+    let availableQualities: [LumenQuality]
     let coralStart: Color
+    let coralEnd: Color
     let onSeek: (Double) -> Void
+    let onSelectQuality: (LumenQuality) -> Void
+    let onOpenSettings: () -> Void
     let onToggleFullscreen: () -> Void
     let onEditingStarted: () -> Void
     let onEditingEnded: () -> Void
@@ -205,16 +233,16 @@ private struct LumenScrubberRow: View {
     @State private var scrubValue: Double = 0
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: isCompact ? 7 : 10) {
             Text(formatTime(isScrubbing ? scrubValue : clock.currentTime))
-                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                .foregroundColor(.white.opacity(0.94))
-                .frame(minWidth: 38, alignment: .leading)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.95))
+                .frame(minWidth: 34, alignment: .leading)
 
             Slider(
                 value: Binding(
                     get: { isScrubbing ? scrubValue : clock.currentTime },
-                    set: { newVal in scrubValue = newVal }
+                    set: { scrubValue = $0 }
                 ),
                 in: 0...max(clock.duration, 1),
                 onEditingChanged: { editing in
@@ -231,19 +259,61 @@ private struct LumenScrubberRow: View {
             .tint(coralStart)
 
             Text(formatTime(clock.duration))
-                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundColor(.white.opacity(0.76))
-                .frame(minWidth: 38, alignment: .trailing)
+                .frame(minWidth: 34, alignment: .trailing)
+
+            // Bottom-Right Quality Selector Pill (100% away from Control Center, clock, Dynamic Island & battery!)
+            Menu {
+                Section("Calidad de vídeo") {
+                    ForEach(availableQualities) { quality in
+                        Button {
+                            onSelectQuality(quality)
+                        } label: {
+                            if preferredQuality == quality {
+                                Label(quality.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(quality.displayName)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Label("Ajustes de Lumen", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(LinearGradient(colors: [coralStart, coralEnd], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 6, height: 6)
+                    Text(activeQualityBadge)
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(.white.opacity(0.75))
+                }
+                .padding(.horizontal, isCompact ? 9 : 11)
+                .frame(height: 32)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.85))
+                .contentShape(Capsule())
+            }
+            .menuOrder(.fixed)
+            .accessibilityLabel("Calidad de vídeo")
 
             Button {
                 onToggleFullscreen()
             } label: {
                 Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundColor(.white)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 32, height: 32)
                     .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.85))
             }
             .accessibilityLabel(isFullscreen ? "Salir de pantalla completa" : "Pantalla completa")
         }
@@ -260,29 +330,27 @@ private struct LumenScrubberRow: View {
     }
 }
 
-private struct LumenMiniProgressBar: View {
+private struct LumenMiniProgressLine: View {
     @ObservedObject var clock: LumenPlaybackClock
     let width: CGFloat
     let coralStart: Color
     let coralEnd: Color
 
     var body: some View {
-        let progress: CGFloat = clock.duration > 0
-            ? CGFloat(min(1, max(0, clock.currentTime / clock.duration)))
-            : 0
+        let ratio: CGFloat = clock.duration > 0 ? CGFloat(min(1, max(0, clock.currentTime / clock.duration))) : 0
         Rectangle()
             .fill(LinearGradient(colors: [coralStart, coralEnd], startPoint: .leading, endPoint: .trailing))
-            .frame(width: max(0, width * progress), height: 2.5)
+            .frame(width: max(0, width * ratio), height: 2.5)
     }
 }
 
-// MARK: - LumenNativePlayer (100% Custom Native Player View for Expanded, Fullscreen & Mini)
+// MARK: - LumenCustomPlayer (100% Custom Minimalist Apple Liquid Glass Player for iPhone 18 Pro Max)
 
-struct LumenNativePlayer: View {
+struct LumenCustomPlayer: View {
     @ObservedObject var model: LumenWebModel
-    @ObservedObject var manager: LumenPlayerManager
-    let screenSize: CGSize
-    let safeInsets: EdgeInsets
+    @ObservedObject var engine: LumenPlaybackEngine
+    let containerSize: CGSize
+    let fullscreenSafeInsets: EdgeInsets
     let inlineHeight: CGFloat
     let dockTotalBottomOffset: CGFloat
     let isCompactWidth: Bool
@@ -291,7 +359,7 @@ struct LumenNativePlayer: View {
     @State private var dragX: CGFloat = 0
     @State private var miniDragY: CGFloat = 0
     @State private var controlsVisible = true
-    @State private var controlsHideWork: DispatchWorkItem?
+    @State private var hideControlsWork: DispatchWorkItem?
     @State private var isScrubbing = false
     @State private var seekRippleText: String?
 
@@ -300,42 +368,42 @@ struct LumenNativePlayer: View {
     private let coralEnd = Color(red: 1.0, green: 0.16, blue: 0.41)
 
     var body: some View {
-        let isFullscreen = manager.isFullscreen
-        let isMini = manager.isMini
-        let isExpandedLike = manager.showsExpandedSurface
+        let isFullscreen = engine.isFullscreen
+        let isMini = engine.isMini
+        let isExpandedSurface = engine.showsExpandedSurface
 
-        let miniWidth = screenSize.width - (isCompactWidth ? 24 : 32)
+        let miniWidth = max(260, containerSize.width - (isCompactWidth ? 24 : 32))
         let miniHeight: CGFloat = 58
-        let containerWidth: CGFloat = isMini ? miniWidth : screenSize.width
-        let containerHeight: CGFloat = isFullscreen ? screenSize.height : (isMini ? miniHeight : inlineHeight)
+        let playerW: CGFloat = isMini ? miniWidth : containerSize.width
+        let playerH: CGFloat = isFullscreen ? containerSize.height : (isMini ? miniHeight : inlineHeight)
 
-        let surfaceW: CGFloat = manager.isCompactPiPAnchor ? 160 : (isMini ? 70 : containerWidth)
-        let surfaceH: CGFloat = manager.isCompactPiPAnchor ? 90 : (isMini ? 40 : containerHeight)
+        let surfaceW: CGFloat = engine.isCompactPiPAnchor ? 160 : (isMini ? 72 : playerW)
+        let surfaceH: CGFloat = engine.isCompactPiPAnchor ? 90 : (isMini ? 40 : playerH)
 
         let dragMagnitude = max(max(0, dragY), max(0, dragX))
         let interactiveScale: CGFloat = {
-            guard isExpandedLike else { return 1.0 }
-            if dragMagnitude > 0 { return max(0.84, 1.0 - (dragMagnitude / 920.0)) }
-            if dragY < 0 { return min(1.04, 1.0 + (abs(dragY) / 1200.0)) }
+            guard isExpandedSurface else { return 1.0 }
+            if dragMagnitude > 0 { return max(0.84, 1.0 - (dragMagnitude / 940.0)) }
+            if dragY < 0 { return min(1.03, 1.0 + (abs(dragY) / 1400.0)) }
             return 1.0
         }()
-        let interactiveCornerRadius: CGFloat = isMini ? 20 : min(24, dragMagnitude * 0.18)
+        let cornerRadius: CGFloat = isMini ? 20 : min(26, dragMagnitude * 0.18)
 
         ZStack {
             if isMini {
-                miniBackground(width: miniWidth, height: miniHeight)
+                miniGlassBackground(width: miniWidth, height: miniHeight)
             }
 
-            // Layer 1: Single persistent native AVPlayerLayer
-            LumenAVPlayerSurface(manager: manager, autoPiP: model.autoPiPEnabled)
+            // Layer 1: Single Immortal Hardware Video Surface (Reparented, NEVER Recreated!)
+            LumenVideoHostView(engine: engine, mode: engine.mode, isAspectFill: engine.isAspectFill)
                 .frame(width: surfaceW, height: surfaceH)
                 .clipShape(RoundedRectangle(cornerRadius: isMini ? 10 : 0, style: .continuous))
-                .offset(x: isMini ? -(miniWidth / 2) + 45 : 0)
+                .offset(x: isMini ? -(miniWidth / 2) + 46 : 0)
 
-            // Layer 2: Interactive 120Hz UIKit Gesture Surface
-            LumenGestureSurface(
-                isEnabled: !isScrubbing,
-                reserveBottomHeight: isExpandedLike && controlsVisible ? 56 : 0,
+            // Layer 2: Fixed-Window-Space 120Hz Gesture Surface
+            LumenGestureOverlay(
+                isPanEnabled: !isScrubbing,
+                reserveBottomHeight: isExpandedSurface && controlsVisible ? 60 : 0,
                 onSingleTap: {
                     if isMini {
                         haptic()
@@ -345,75 +413,80 @@ struct LumenNativePlayer: View {
                     }
                 },
                 onDoubleTapLeft: {
-                    guard isExpandedLike else { return }
+                    guard isExpandedSurface else { return }
                     haptic()
-                    manager.seekBy(-10)
+                    engine.seekBy(-10)
                     showSeekRipple("-10s")
                 },
                 onDoubleTapRight: {
-                    guard isExpandedLike else { return }
+                    guard isExpandedSurface else { return }
                     haptic()
-                    manager.seekBy(10)
+                    engine.seekBy(10)
                     showSeekRipple("+10s")
                 },
                 onPanChanged: { translation, isEdge in
-                    handlePanChanged(translation: translation, isEdge: isEdge, isFullscreen: isFullscreen, isExpandedLike: isExpandedLike, isMini: isMini)
+                    handlePanChanged(translation: translation, isEdge: isEdge, isFullscreen: isFullscreen, isExpandedSurface: isExpandedSurface, isMini: isMini)
                 },
                 onPanEnded: { translation, velocity, isEdge in
-                    handlePanEnded(translation: translation, velocity: velocity, isEdge: isEdge, isFullscreen: isFullscreen, isExpandedLike: isExpandedLike, isMini: isMini)
+                    handlePanEnded(translation: translation, velocity: velocity, isEdge: isEdge, isFullscreen: isFullscreen, isExpandedSurface: isExpandedSurface, isMini: isMini)
                 }
             )
-            .frame(width: containerWidth, height: containerHeight)
+            .frame(width: playerW, height: playerH)
 
-            // Layer 3a: Mini-player interactive Play/Pause & Close buttons
+            // Layer 3a: Mini-Player Controls
             if isMini {
-                miniControls(width: miniWidth, height: miniHeight)
+                miniActionButtons(width: miniWidth, height: miniHeight)
             }
 
-            // Layer 3b: Expanded / Fullscreen HUD
-            if isExpandedLike {
-                playerHUD(width: containerWidth, height: containerHeight, isFullscreen: isFullscreen)
+            // Layer 3b: Minimalist Liquid Glass HUD (Expanded & Fullscreen)
+            if isExpandedSurface {
+                hudOverlay(width: playerW, height: playerH, isFullscreen: isFullscreen)
             }
 
-            // Layer 4: Non-blocking loading / buffering spinner
-            if isExpandedLike && (manager.isLoading || manager.isBuffering) {
+            // Layer 4: Subtle Non-Blocking Loading / Buffering Indicator
+            if isExpandedSurface && (engine.isLoading || engine.isBuffering) {
                 ZStack {
-                    if manager.isLoading { Color.black.opacity(0.65) }
+                    if engine.isLoading { Color.black.opacity(0.68) }
                     ProgressView()
                         .tint(coralStart)
                         .scaleEffect(1.15)
                 }
-                .frame(width: containerWidth, height: containerHeight)
+                .frame(width: playerW, height: playerH)
                 .allowsHitTesting(false)
             }
         }
-        .frame(width: containerWidth, height: containerHeight)
-        .background(isExpandedLike ? Color.black : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: interactiveCornerRadius, style: .continuous))
-        .offset(x: isExpandedLike ? dragX : 0, y: isExpandedLike ? dragY : miniDragY)
+        .frame(width: playerW, height: playerH)
+        .background(isExpandedSurface ? Color.black : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .offset(x: isExpandedSurface ? dragX : 0, y: isExpandedSurface ? dragY : miniDragY)
         .scaleEffect(interactiveScale)
         .opacity(isMini ? max(0.18, 1.0 - (max(0, miniDragY) / 110.0)) : 1.0)
         .padding(.bottom, isMini ? dockTotalBottomOffset : 0)
-        .onChange(of: manager.isPlaying) { playing in
+        .onChange(of: engine.isPlaying) { playing in
             if playing { scheduleAutoHide() }
         }
-        .onChange(of: manager.currentVideoId) { _ in
+        .onChange(of: engine.currentVideoId) { _ in
             showControlsTemporarily()
         }
-        .onChange(of: manager.state) { newState in
-            if newState == .expanded || newState == .fullscreen {
+        .onChange(of: engine.mode) { newMode in
+            withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.86)) {
+                dragX = 0
+                dragY = 0
+                miniDragY = 0
+            }
+            if newMode == .expanded || newMode == .fullscreen {
                 showControlsTemporarily()
             }
         }
     }
 
-    // MARK: - Gesture Handling (120Hz Interactive Springs)
+    // MARK: - 120Hz Finger-Tracking Gesture Logic
 
     private func handlePanChanged(
         translation: CGPoint,
         isEdge: Bool,
         isFullscreen: Bool,
-        isExpandedLike: Bool,
+        isExpandedSurface: Bool,
         isMini: Bool
     ) {
         let dx = translation.x
@@ -421,24 +494,22 @@ struct LumenNativePlayer: View {
 
         if isFullscreen {
             if isEdge && dx > 0 {
-                dragX = min(dx * 0.72, 180)
+                dragX = min(dx * 0.72, 190)
                 dragY = 0
-            } else if dy > 0 && abs(dy) > abs(dx) * 0.65 {
-                dragY = min(dy * 0.78, 190)
+            } else if dy > 0 {
+                dragY = min(dy * 0.76, 190)
                 dragX = 0
             }
-        } else if isExpandedLike {
+        } else if isExpandedSurface {
             if isEdge && dx > 0 {
                 dragX = min(dx * 0.65, 150)
                 dragY = 0
-            } else if abs(dy) > abs(dx) * 0.65 {
-                dragY = dy > 0 ? min(dy * 0.80, 175) : max(dy * 0.48, -64)
+            } else if dy != 0 {
+                dragY = dy > 0 ? min(dy * 0.78, 170) : max(dy * 0.45, -60)
                 dragX = 0
             }
         } else if isMini {
-            if abs(dy) > abs(dx) {
-                miniDragY = dy > 0 ? min(dy, 120) : max(dy * 0.50, -48)
-            }
+            miniDragY = dy > 0 ? min(dy, 120) : max(dy * 0.50, -48)
         }
     }
 
@@ -447,7 +518,7 @@ struct LumenNativePlayer: View {
         velocity: CGPoint,
         isEdge: Bool,
         isFullscreen: Bool,
-        isExpandedLike: Bool,
+        isExpandedSurface: Bool,
         isMini: Bool
     ) {
         let dx = translation.x
@@ -456,44 +527,46 @@ struct LumenNativePlayer: View {
         let vy = velocity.y
 
         if isFullscreen {
-            let exitDown = (dy > 62 || vy > 460) && abs(dy) > abs(dx) * 0.65
-            let exitEdge = isEdge && (dx > 54 || vx > 420)
+            let exitDown = !isEdge && (dy > 58 || vy > 420)
+            let exitEdge = isEdge && (dx > 52 || vx > 380)
             withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                dragY = 0; dragX = 0
+                dragY = 0
+                dragX = 0
             }
             if exitDown || exitEdge {
                 haptic()
-                manager.exitFullscreen()
+                engine.exitFullscreen()
             }
-        } else if isExpandedLike {
-            let swipeDownMini = (dy > 58 || vy > 450) && abs(dy) > abs(dx) * 0.65
-            let swipeUpFS = (dy < -44 || vy < -400) && abs(dy) > abs(dx) * 0.65
-            let edgeBack = isEdge && (dx > 52 || vx > 420)
+        } else if isExpandedSurface {
+            let minimizeDown = !isEdge && (dy > 56 || vy > 420)
+            let fullscreenUp = !isEdge && (dy < -42 || vy < -380)
+            let edgeBack = isEdge && (dx > 50 || vx > 380)
 
             withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) {
-                dragY = 0; dragX = 0
+                dragY = 0
+                dragX = 0
             }
-            if swipeDownMini {
+            if minimizeDown {
                 haptic()
                 model.minimizeToBrowse()
-            } else if swipeUpFS {
+            } else if fullscreenUp {
                 haptic()
-                manager.enterFullscreen()
+                engine.enterFullscreen()
             } else if edgeBack {
                 haptic()
                 model.goBack()
             }
         } else if isMini {
-            if (dy > 44 || vy > 400) && abs(dy) > abs(dx) {
+            if dy > 44 || vy > 380 {
                 haptic()
                 withAnimation(.easeOut(duration: 0.16)) { miniDragY = 125 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
                     miniDragY = 0
-                    manager.close()
+                    engine.close()
                 }
-            } else if (dy < -30 || vy < -340) && abs(dy) > abs(dx) {
+            } else if dy < -28 || vy < -320 {
                 haptic()
-                withAnimation(.interactiveSpring(response: 0.30, dampingFraction: 0.86)) { miniDragY = 0 }
+                withAnimation(.interactiveSpring(response: 0.28, dampingFraction: 0.86)) { miniDragY = 0 }
                 model.expandCurrentVideoDetail()
             } else {
                 withAnimation(.interactiveSpring(response: 0.26, dampingFraction: 0.85)) { miniDragY = 0 }
@@ -501,14 +574,14 @@ struct LumenNativePlayer: View {
         }
     }
 
-    // MARK: - Expanded & Fullscreen HUD (Strictly > 20pt from All System Edges & Control Center)
+    // MARK: - Minimalist Apple Liquid Glass HUD
 
     @ViewBuilder
-    private func playerHUD(width: CGFloat, height: CGFloat, isFullscreen: Bool) -> some View {
-        let sideSafe = max(safeInsets.leading, safeInsets.trailing)
-        let horizontalPad: CGFloat = isFullscreen ? max(sideSafe, 44) : 22
-        let topPad: CGFloat = isFullscreen ? max(safeInsets.top, 26) : 12
-        let bottomPad: CGFloat = isFullscreen ? max(safeInsets.bottom, 22) : 10
+    private func hudOverlay(width: CGFloat, height: CGFloat, isFullscreen: Bool) -> some View {
+        let sideSafe = max(fullscreenSafeInsets.leading, fullscreenSafeInsets.trailing)
+        let horizontalPad: CGFloat = isFullscreen ? max(sideSafe + 12, 54) : 16
+        let topPad: CGFloat = isFullscreen ? max(fullscreenSafeInsets.top, 26) : 12
+        let bottomPad: CGFloat = isFullscreen ? max(fullscreenSafeInsets.bottom, 22) : 10
 
         ZStack {
             if let ripple = seekRippleText {
@@ -518,24 +591,26 @@ struct LumenNativePlayer: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
                     .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
+                    .overlay(Capsule().stroke(coralStart.opacity(0.45), lineWidth: 1))
                     .allowsHitTesting(false)
                     .transition(.scale.combined(with: .opacity))
             }
 
+            // Kept permanently mounted via opacity/hitTesting so SwiftUI Menu never dismisses mid-selection
             Group {
                 LinearGradient(
-                    colors: [Color.black.opacity(0.58), Color.black.opacity(0.10), Color.black.opacity(0.68)],
+                    colors: [Color.black.opacity(0.56), Color.black.opacity(0.08), Color.black.opacity(0.72)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
+                    // Clean Minimalist Top Row (Minimize + PiP on left; Zoom 6.9" + AirPlay on right)
                     HStack(spacing: 10) {
                         Button {
                             haptic()
-                            if isFullscreen { manager.exitFullscreen() } else { model.minimizeToBrowse() }
+                            if isFullscreen { engine.exitFullscreen() } else { model.minimizeToBrowse() }
                         } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 13.5, weight: .bold))
@@ -546,10 +621,10 @@ struct LumenNativePlayer: View {
                         }
                         .accessibilityLabel(isFullscreen ? "Salir de pantalla completa" : "Minimizar vídeo")
 
-                        if manager.isPiPSupported {
+                        if engine.isPiPSupported {
                             Button {
                                 haptic()
-                                manager.startPictureInPicture()
+                                engine.startPictureInPicture()
                             } label: {
                                 Image(systemName: "pip.enter")
                                     .font(.system(size: 13.5, weight: .semibold))
@@ -562,9 +637,9 @@ struct LumenNativePlayer: View {
                         }
 
                         if isFullscreen {
-                            Text(manager.currentTitle)
+                            Text(engine.currentTitle)
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.94))
+                                .foregroundColor(.white.opacity(0.95))
                                 .lineLimit(1)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
@@ -575,78 +650,34 @@ struct LumenNativePlayer: View {
                         if isFullscreen {
                             Button {
                                 haptic()
-                                manager.toggleAspectFill()
+                                engine.toggleAspectFill()
                                 showControlsTemporarily()
                             } label: {
-                                Image(systemName: manager.isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right.square")
+                                Image(systemName: engine.isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right.square")
                                     .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(engine.isAspectFill ? coralStart : .white)
                                     .frame(width: 34, height: 34)
                                     .background(.ultraThinMaterial, in: Circle())
                                     .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
                             }
-                            .accessibilityLabel("Ajustar pantalla panorámica")
+                            .accessibilityLabel("Zoom panorámico 6.9 pulgadas")
                         }
 
-                        AirPlayButton()
+                        LumenAirPlayButton()
                             .frame(width: 34, height: 34)
                             .background(.ultraThinMaterial, in: Circle())
                             .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-
-                        Menu {
-                            Section("Calidad de vídeo") {
-                                ForEach(manager.availableQualities) { quality in
-                                    Button {
-                                        haptic()
-                                        model.preferredQuality = quality
-                                        showControlsTemporarily()
-                                    } label: {
-                                        if model.preferredQuality == quality {
-                                            Label(quality.displayName, systemImage: "checkmark")
-                                        } else {
-                                            Text(quality.displayName)
-                                        }
-                                    }
-                                }
-                            }
-                            Divider()
-                            Button {
-                                model.showSettingsSheet = true
-                            } label: {
-                                Label("Ajustes de Lumen", systemImage: "slider.horizontal.3")
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "sparkles.tv.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(
-                                        LinearGradient(colors: [coralStart, coralEnd], startPoint: .topLeading, endPoint: .bottomTrailing)
-                                    )
-                                Text(manager.activeQualityBadge)
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    .foregroundColor(.white)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.72))
-                            }
-                            .padding(.horizontal, 11)
-                            .frame(height: 34)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.26), lineWidth: 0.9))
-                            .contentShape(Capsule())
-                        }
-                        .menuOrder(.fixed)
-                        .accessibilityLabel("Selector de calidad")
                     }
                     .padding(.horizontal, horizontalPad)
                     .padding(.top, topPad)
 
                     Spacer(minLength: 0)
 
-                    HStack(spacing: isFullscreen ? 46 : (isCompactWidth ? 26 : 36)) {
+                    // Center Liquid Glass Transport Controls
+                    HStack(spacing: isFullscreen ? 48 : (isCompactWidth ? 26 : 36)) {
                         Button {
                             haptic()
-                            manager.seekBy(-10)
+                            engine.seekBy(-10)
                             showControlsTemporarily()
                         } label: {
                             Image(systemName: "gobackward.10")
@@ -659,20 +690,25 @@ struct LumenNativePlayer: View {
 
                         Button {
                             haptic()
-                            manager.togglePlayPause()
+                            engine.togglePlayPause()
                             showControlsTemporarily()
                         } label: {
-                            Image(systemName: manager.isPlaying ? "pause.fill" : "play.fill")
+                            Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
                                 .font(.system(size: isFullscreen ? 28 : 24, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: isFullscreen ? 66 : 56, height: isFullscreen ? 66 : 56)
                                 .background(.ultraThinMaterial, in: Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.30), lineWidth: 1))
+                                .overlay(
+                                    Circle().stroke(
+                                        LinearGradient(colors: [coralStart.opacity(0.65), Color.white.opacity(0.24)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                                        lineWidth: 1.1
+                                    )
+                                )
                         }
 
                         Button {
                             haptic()
-                            manager.seekBy(10)
+                            engine.seekBy(10)
                             showControlsTemporarily()
                         } label: {
                             Image(systemName: "goforward.10")
@@ -686,18 +722,30 @@ struct LumenNativePlayer: View {
 
                     Spacer(minLength: 0)
 
-                    LumenScrubberRow(
-                        clock: manager.clock,
+                    // Bottom Scrubber + Bottom-Right Quality Selector + Fullscreen Toggle
+                    LumenBottomControlsBar(
+                        clock: engine.clock,
                         isScrubbing: $isScrubbing,
                         isFullscreen: isFullscreen,
+                        isCompact: isCompactWidth,
+                        activeQualityBadge: engine.activeQualityBadge,
+                        preferredQuality: model.preferredQuality,
+                        availableQualities: engine.availableQualities,
                         coralStart: coralStart,
-                        onSeek: { manager.seek(to: $0) },
-                        onToggleFullscreen: {
+                        coralEnd: coralEnd,
+                        onSeek: { engine.seek(to: $0) },
+                        onSelectQuality: { q in
                             haptic()
-                            manager.toggleFullscreen()
+                            model.preferredQuality = q
                             showControlsTemporarily()
                         },
-                        onEditingStarted: { controlsHideWork?.cancel() },
+                        onOpenSettings: { model.showSettingsSheet = true },
+                        onToggleFullscreen: {
+                            haptic()
+                            engine.toggleFullscreen()
+                            showControlsTemporarily()
+                        },
+                        onEditingStarted: { hideControlsWork?.cancel() },
                         onEditingEnded: { scheduleAutoHide() }
                     )
                     .padding(.horizontal, horizontalPad)
@@ -714,39 +762,39 @@ struct LumenNativePlayer: View {
     // MARK: - Floating Liquid Glass Mini-Player
 
     @ViewBuilder
-    private func miniBackground(width: CGFloat, height: CGFloat) -> some View {
+    private func miniGlassBackground(width: CGFloat, height: CGFloat) -> some View {
         ZStack(alignment: .bottomLeading) {
             HStack(spacing: 10) {
-                Color.clear.frame(width: 70, height: 40)
+                Color.clear.frame(width: 72, height: 40)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(manager.currentTitle.isEmpty ? "Reproduciendo..." : manager.currentTitle)
+                    Text(engine.currentTitle.isEmpty ? "Reproduciendo..." : engine.currentTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.white)
                         .lineLimit(1)
                     HStack(spacing: 5) {
-                        Text(manager.currentAuthor)
+                        Text(engine.currentAuthor)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundColor(.white.opacity(0.70))
                             .lineLimit(1)
-                        Text("• \(manager.activeQualityBadge)")
+                        Text("• \(engine.activeQualityBadge)")
                             .font(.system(size: 10.5, weight: .bold, design: .rounded))
                             .foregroundColor(coralStart)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Color.clear.frame(width: 72, height: 34)
+                Color.clear.frame(width: 74, height: 34)
             }
             .padding(.horizontal, 10)
             .frame(width: width, height: height)
 
-            LumenMiniProgressBar(clock: manager.clock, width: width, coralStart: coralStart, coralEnd: coralEnd)
+            LumenMiniProgressLine(clock: engine.clock, width: width, coralStart: coralStart, coralEnd: coralEnd)
         }
         .frame(width: width, height: height)
         .background(
             ZStack {
-                obsidianBg.opacity(0.62)
+                obsidianBg.opacity(0.68)
                 RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.ultraThinMaterial)
             }
         )
@@ -758,34 +806,34 @@ struct LumenNativePlayer: View {
                     lineWidth: 0.9
                 )
         )
-        .shadow(color: .black.opacity(0.52), radius: 16, y: 8)
+        .shadow(color: .black.opacity(0.55), radius: 16, y: 8)
         .allowsHitTesting(false)
     }
 
     @ViewBuilder
-    private func miniControls(width: CGFloat, height: CGFloat) -> some View {
+    private func miniActionButtons(width: CGFloat, height: CGFloat) -> some View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
 
             Button {
                 haptic()
-                manager.togglePlayPause()
+                engine.togglePlayPause()
             } label: {
-                Image(systemName: manager.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: engine.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.white)
                     .frame(width: 34, height: 34)
                     .background(Color.white.opacity(0.12), in: Circle())
             }
-            .accessibilityLabel(manager.isPlaying ? "Pausar" : "Reproducir")
+            .accessibilityLabel(engine.isPlaying ? "Pausar" : "Reproducir")
 
             Button {
                 haptic()
-                manager.close()
+                engine.close()
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 12.5, weight: .bold))
-                    .foregroundColor(.white.opacity(0.80))
+                    .foregroundColor(.white.opacity(0.82))
                     .frame(width: 30, height: 30)
             }
             .accessibilityLabel("Cerrar reproductor")
@@ -800,35 +848,35 @@ struct LumenNativePlayer: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
-    private func scheduleAutoHide() {
-        controlsHideWork?.cancel()
-        guard manager.isPlaying && !isScrubbing else { return }
-        let work = DispatchWorkItem {
-            withAnimation(.easeOut(duration: 0.24)) { controlsVisible = false }
-        }
-        controlsHideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4.2, execute: work)
+    private func toggleControls() {
+        controlsVisible.toggle()
+        if controlsVisible { scheduleAutoHide() } else { hideControlsWork?.cancel() }
     }
 
     private func showControlsTemporarily() {
-        withAnimation(.easeOut(duration: 0.18)) { controlsVisible = true }
+        controlsVisible = true
         scheduleAutoHide()
     }
 
-    private func toggleControls() {
-        if controlsVisible {
-            controlsHideWork?.cancel()
-            withAnimation(.easeOut(duration: 0.20)) { controlsVisible = false }
-        } else {
-            showControlsTemporarily()
+    private func scheduleAutoHide() {
+        hideControlsWork?.cancel()
+        guard engine.isPlaying && !isScrubbing else { return }
+        let work = DispatchWorkItem {
+            if engine.isPlaying && !isScrubbing {
+                controlsVisible = false
+            }
         }
+        hideControlsWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2, execute: work)
     }
 
     private func showSeekRipple(_ text: String) {
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) { seekRippleText = text }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.80)) {
+            seekRippleText = text
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
-            withAnimation(.easeOut(duration: 0.20)) {
-                if seekRippleText == text { seekRippleText = nil }
+            if seekRippleText == text {
+                withAnimation(.easeOut(duration: 0.18)) { seekRippleText = nil }
             }
         }
     }

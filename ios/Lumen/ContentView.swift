@@ -1,18 +1,14 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Authoritative UIKit Window Safe Area Bridge (Never Zeroed by SwiftUI .ignoresSafeArea())
+// MARK: - Helper to Read Real UIWindow Safe Area Insets for Landscape Fullscreen HUD Padding
 
-private enum SafeAreaMetrics {
-    static func windowSafeAreaInsets() -> EdgeInsets {
+private enum WindowSafeInsets {
+    static func current() -> EdgeInsets {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {
-            if let key = scene.windows.first(where: { $0.isKeyWindow }) {
-                let i = key.safeAreaInsets
-                return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
-            }
-            if let first = scene.windows.first {
-                let i = first.safeAreaInsets
+            if let win = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
+                let i = win.safeAreaInsets
                 return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
             }
         }
@@ -20,52 +16,11 @@ private enum SafeAreaMetrics {
     }
 }
 
-private struct SafeAreaObserverView: UIViewRepresentable {
-    @Binding var insets: EdgeInsets
-
-    func makeUIView(context: Context) -> ProbeView {
-        let view = ProbeView()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        view.onInsetsChanged = { newInsets in
-            DispatchQueue.main.async {
-                if self.insets != newInsets {
-                    self.insets = newInsets
-                }
-            }
-        }
-        return view
-    }
-
-    func updateUIView(_ uiView: ProbeView, context: Context) {}
-
-    final class ProbeView: UIView {
-        var onInsetsChanged: ((EdgeInsets) -> Void)?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            reportCurrentInsets()
-        }
-
-        override func safeAreaInsetsDidChange() {
-            super.safeAreaInsetsDidChange()
-            reportCurrentInsets()
-        }
-
-        func reportCurrentInsets() {
-            let src = window?.safeAreaInsets ?? safeAreaInsets
-            onInsetsChanged?(EdgeInsets(top: src.top, leading: src.left, bottom: src.bottom, trailing: src.right))
-        }
-    }
-}
-
-// MARK: - Main ContentView
+// MARK: - Main ContentView (Hardware-Native Safe Area — Physically IMPOSSIBLE to Overlap Dynamic Island / Clock / Battery)
 
 struct ContentView: View {
     @StateObject private var model = LumenWebModel()
-    @State private var observedSafeInsets: EdgeInsets = SafeAreaMetrics.windowSafeAreaInsets()
-    @State private var lastPortraitSafeTop: CGFloat = 0
-    @State private var lastPortraitSafeBottom: CGFloat = 0
+    @ObservedObject private var engine = LumenPlaybackEngine.shared
     @FocusState private var searchFieldFocused: Bool
     @Namespace private var dockNamespace
 
@@ -78,166 +33,158 @@ struct ContentView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let screenW = geo.size.width
-            let screenH = geo.size.height
-            let isPortrait = screenH >= screenW
-            let isCompactWidth = screenW <= 390 // Display Zoom (375x812) vs Standard Pro Max (440x956)
+        ZStack {
+            // Pure obsidian background fills behind Dynamic Island & Home Indicator
+            obsidianBg.ignoresSafeArea()
 
-            // Authoritative UIWindow safe area insets (NEVER zeroed by .ignoresSafeArea())
-            let liveWin = SafeAreaMetrics.windowSafeAreaInsets()
-            let rawTop = max(observedSafeInsets.top, liveWin.top)
-            let rawBottom = max(observedSafeInsets.bottom, liveWin.bottom)
-            let rawLeading = max(observedSafeInsets.leading, liveWin.leading)
-            let rawTrailing = max(observedSafeInsets.trailing, liveWin.trailing)
+            // LAYER 1: Portrait / Normal App Workspace — NATIVELY RESPECTS HARDWARE SAFE AREA (NO .ignoresSafeArea()!)
+            // iOS guarantees y = 0 here is strictly BELOW the clock, Dynamic Island, and battery on every iPhone.
+            GeometryReader { safeGeo in
+                let safeW = safeGeo.size.width
+                let safeH = safeGeo.size.height
+                let isCompactWidth = safeW <= 390 // Display Zoom (375pt) vs Standard Pro Max (440pt)
 
-            // Guarantee portrait safeTop NEVER collapses to 0 during fullscreen->portrait rotation frames
-            let safeTop: CGFloat = isPortrait
-                ? (rawTop > 0 ? rawTop : (lastPortraitSafeTop > 0 ? lastPortraitSafeTop : 54))
-                : rawTop
-            let safeBottom: CGFloat = isPortrait
-                ? (rawBottom > 0 ? rawBottom : (lastPortraitSafeBottom > 0 ? lastPortraitSafeBottom : 34))
-                : rawBottom
+                let topBarHeight: CGFloat = isCompactWidth ? 46 : 50
+                let dockHeight: CGFloat = isCompactWidth ? 58 : 62
+                let miniHeight: CGFloat = 58
 
-            let resolvedSafeInsets = EdgeInsets(
-                top: safeTop,
-                leading: rawLeading,
-                bottom: safeBottom,
-                trailing: rawTrailing
-            )
+                let isFullscreen = engine.isFullscreen
+                let isExpandedSurface = engine.showsExpandedSurface && !isFullscreen
+                let isMini = engine.isMini && !model.isShortsRoute
+                let showTopBar = !engine.showsExpandedSurface && !model.isShortsRoute
+                let showDock = !engine.showsExpandedSurface
 
-            let topBarHeight: CGFloat = isCompactWidth ? 46 : 50
-            let dockHeight: CGFloat = isCompactWidth ? 58 : 62
-            let miniHeight: CGFloat = 58
+                // Strict 16:9 inline video geometry positioned strictly inside Safe Area
+                let raw16x9 = (safeW * 9.0 / 16.0).rounded()
+                let inlineHeight = min(raw16x9, (safeH * 0.42).rounded())
 
-            let playerState = model.playerManager.state
-            let isFullscreen = (playerState == .fullscreen)
-            let isExpandedSurface = model.playerManager.showsExpandedSurface
-            let isMini = (playerState == .mini) && !model.isShortsRoute
-            let showTopBar = !isExpandedSurface && !model.isShortsRoute
-            let showDock = !isExpandedSurface
+                let webTopInset: CGFloat = {
+                    if isExpandedSurface { return inlineHeight }
+                    if showTopBar { return topBarHeight }
+                    return 0
+                }()
 
-            // Strict 16:9 inline video geometry positioned strictly BELOW safeTop (Dynamic Island / Status Bar)
-            let raw16x9 = (screenW * 9.0 / 16.0).rounded()
-            let inlineHeight = isPortrait
-                ? min(raw16x9, ((screenH - safeTop) * 0.42).rounded())
-                : min(raw16x9, ((screenH - safeTop) * 0.56).rounded())
+                let dockBottomPad: CGFloat = 8
+                let dockTotalOffset: CGFloat = dockHeight + dockBottomPad + 10
+                let totalBottomWebInset: CGFloat = (showDock ? dockTotalOffset : 0) + (isMini ? (miniHeight + 10) : 0)
 
-            let webTopInset: CGFloat = {
-                if isFullscreen { return 0 }
-                if isExpandedSurface { return safeTop + inlineHeight }
-                if showTopBar { return safeTop + topBarHeight }
-                return safeTop
-            }()
+                ZStack(alignment: .top) {
+                    // 1. WebView (Feed / Full Video Detail strictly below Safe Area + TopBar/Inline Player / Shorts)
+                    YouTubeWebView(model: model)
+                        .padding(.top, webTopInset)
+                        .clipped()
 
-            let dockBottomPad: CGFloat = max(safeBottom, 12)
-            let dockTotalOffset: CGFloat = dockHeight + dockBottomPad + 10
-            let totalBottomWebInset: CGFloat = (showDock ? dockTotalOffset : safeBottom) + (isMini ? (miniHeight + 10) : 0)
-
-            ZStack(alignment: .top) {
-                obsidianBg
-
-                // 1. WebView (Feed / Video Detail below Safe Area + Inline Player / Shorts)
-                YouTubeWebView(model: model)
-                    .padding(.top, webTopInset)
-                    .opacity(isFullscreen ? 0 : 1)
-                    .clipped()
-
-                // 2. Native Apple Liquid Glass Lumen Top Header (strictly below Dynamic Island)
-                if showTopBar {
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: safeTop)
-                        lumenTopBar(height: topBarHeight, isCompact: isCompactWidth)
-                        if model.isSearchActive && !model.searchSuggestions.isEmpty {
-                            searchSuggestionsDropdown(width: screenW)
+                    // 2. Native Apple Liquid Glass Lumen Top Header (strictly below Dynamic Island!)
+                    if showTopBar {
+                        VStack(spacing: 0) {
+                            lumenTopBar(height: topBarHeight, isCompact: isCompactWidth)
+                            if model.isSearchActive && !model.searchSuggestions.isEmpty {
+                                searchSuggestionsDropdown(width: safeW)
+                            }
                         }
+                        .zIndex(40)
                     }
-                    .zIndex(40)
-                }
 
-                // 3. Single Persistent LumenNativePlayer (Expanded below Safe Area / Fullscreen / Mini)
-                if model.playerManager.isVisible && (!model.isShortsRoute || isExpandedSurface) {
-                    VStack(spacing: 0) {
-                        if isExpandedSurface && !isFullscreen {
-                            Color.clear.frame(height: safeTop)
+                    // 3. Portrait / Mini LumenCustomPlayer (Strictly below Safe Area in Expanded!)
+                    if engine.isVisible && !isFullscreen && (!model.isShortsRoute || isExpandedSurface) {
+                        VStack(spacing: 0) {
+                            if isMini {
+                                Spacer(minLength: 0)
+                            }
+                            LumenCustomPlayer(
+                                model: model,
+                                engine: engine,
+                                containerSize: CGSize(width: safeW, height: safeH),
+                                fullscreenSafeInsets: safeGeo.safeAreaInsets,
+                                inlineHeight: inlineHeight,
+                                dockTotalBottomOffset: dockTotalOffset,
+                                isCompactWidth: isCompactWidth
+                            )
+                            if isExpandedSurface {
+                                Spacer(minLength: 0)
+                            }
                         }
-                        if isMini {
+                        .zIndex(50)
+                    }
+
+                    // 4. Native Apple Liquid Glass Floating Bottom Dock
+                    if showDock {
+                        VStack(spacing: 0) {
                             Spacer(minLength: 0)
+                            liquidGlassDock(
+                                width: safeW - (isCompactWidth ? 24 : 32),
+                                height: dockHeight,
+                                isCompact: isCompactWidth
+                            )
+                            .padding(.bottom, dockBottomPad)
                         }
+                        .zIndex(45)
+                    }
 
-                        LumenNativePlayer(
+                    // 5. Liquid Glass Toast (Portrait)
+                    if !isFullscreen, let toast = model.toastMessage {
+                        toastPill(toast)
+                            .padding(.top, showTopBar ? topBarHeight + 8 : 10)
+                            .zIndex(95)
+                    }
+                }
+                .onAppear {
+                    model.syncLayoutMetrics(safeBottom: safeGeo.safeAreaInsets.bottom, dockInset: totalBottomWebInset + safeGeo.safeAreaInsets.bottom)
+                }
+                .onChange(of: totalBottomWebInset) { newVal in
+                    model.syncLayoutMetrics(safeBottom: safeGeo.safeAreaInsets.bottom, dockInset: newVal + safeGeo.safeAreaInsets.bottom)
+                }
+                .onChange(of: safeGeo.size) { _ in
+                    model.syncLayoutMetrics(safeBottom: safeGeo.safeAreaInsets.bottom, dockInset: totalBottomWebInset + safeGeo.safeAreaInsets.bottom)
+                }
+            }
+            .opacity(engine.isFullscreen ? 0 : 1)
+            .allowsHitTesting(!engine.isFullscreen)
+
+            // LAYER 2: Edge-to-Edge Fullscreen OLED Canvas (ONLY when engine.isFullscreen)
+            if engine.isFullscreen {
+                GeometryReader { fsGeo in
+                    ZStack(alignment: .top) {
+                        Color.black
+                        LumenCustomPlayer(
                             model: model,
-                            manager: model.playerManager,
-                            screenSize: CGSize(width: screenW, height: screenH),
-                            safeInsets: resolvedSafeInsets,
-                            inlineHeight: inlineHeight,
-                            dockTotalBottomOffset: dockTotalOffset,
-                            isCompactWidth: isCompactWidth
+                            engine: engine,
+                            containerSize: fsGeo.size,
+                            fullscreenSafeInsets: WindowSafeInsets.current(),
+                            inlineHeight: fsGeo.size.height,
+                            dockTotalBottomOffset: 0,
+                            isCompactWidth: min(fsGeo.size.width, fsGeo.size.height) <= 390
                         )
-
-                        if isExpandedSurface && !isFullscreen {
-                            Spacer(minLength: 0)
+                        if let toast = model.toastMessage {
+                            toastPill(toast)
+                                .padding(.top, 26)
+                                .zIndex(95)
                         }
                     }
-                    .zIndex(isFullscreen ? 90 : 50)
                 }
-
-                // 4. Native Apple Liquid Glass Floating Bottom Dock
-                if showDock {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        liquidGlassDock(
-                            width: screenW - (isCompactWidth ? 24 : 32),
-                            height: dockHeight,
-                            isCompact: isCompactWidth
-                        )
-                        .padding(.bottom, dockBottomPad)
-                    }
-                    .zIndex(45)
-                }
-
-                // 5. Liquid Glass Toast (Always strictly below Dynamic Island / top safe inset)
-                if let toast = model.toastMessage {
-                    Text(toast)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.9))
-                        .shadow(color: .black.opacity(0.38), radius: 10, y: 4)
-                        .padding(.top, isFullscreen ? 26 : (safeTop + (showTopBar ? topBarHeight + 8 : 10)))
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .zIndex(95)
-                }
-            }
-            .background(SafeAreaObserverView(insets: $observedSafeInsets))
-            .onAppear {
-                if isPortrait && rawTop > 0 { lastPortraitSafeTop = rawTop }
-                if isPortrait && rawBottom > 0 { lastPortraitSafeBottom = rawBottom }
-                model.syncLayoutMetrics(safeBottom: safeBottom, dockInset: totalBottomWebInset)
-            }
-            .onChange(of: observedSafeInsets) { newVal in
-                if isPortrait && newVal.top > 0 { lastPortraitSafeTop = newVal.top }
-                if isPortrait && newVal.bottom > 0 { lastPortraitSafeBottom = newVal.bottom }
-                model.syncLayoutMetrics(safeBottom: safeBottom, dockInset: totalBottomWebInset)
-            }
-            .onChange(of: totalBottomWebInset) { newVal in
-                model.syncLayoutMetrics(safeBottom: safeBottom, dockInset: newVal)
-            }
-            .onChange(of: geo.size) { _ in
-                if isPortrait && rawTop > 0 { lastPortraitSafeTop = rawTop }
-                if isPortrait && rawBottom > 0 { lastPortraitSafeBottom = rawBottom }
-                model.syncLayoutMetrics(safeBottom: safeBottom, dockInset: totalBottomWebInset)
+                .ignoresSafeArea()
+                .zIndex(100)
             }
         }
-        .ignoresSafeArea()
-        .statusBarHidden(model.playerManager.isFullscreen)
+        .statusBarHidden(engine.isFullscreen)
         .sheet(isPresented: $model.showSettingsSheet) {
             SettingsSheet(model: model)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+
+    @ViewBuilder
+    private func toastPill(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.9))
+            .shadow(color: .black.opacity(0.38), radius: 10, y: 4)
+            .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     // MARK: - Native Liquid Glass Top Header
@@ -355,7 +302,7 @@ struct ContentView: View {
         .frame(height: height)
         .background(
             ZStack {
-                obsidianBg.opacity(0.76)
+                obsidianBg.opacity(0.78)
                 Rectangle().fill(.ultraThinMaterial)
             }
         )
@@ -457,7 +404,7 @@ struct ContentView: View {
         .frame(width: width, height: height)
         .background(
             ZStack {
-                obsidianBg.opacity(0.52)
+                obsidianBg.opacity(0.55)
                 Capsule().fill(.ultraThinMaterial)
             }
         )
@@ -525,7 +472,7 @@ struct SettingsSheet: View {
                         get: { model.preferredQuality },
                         set: { model.preferredQuality = $0 }
                     )) {
-                        ForEach(VideoQuality.allCases) { q in Text(q.displayName).tag(q) }
+                        ForEach(LumenQuality.allCases) { q in Text(q.displayName).tag(q) }
                     }
                     .pickerStyle(.navigationLink)
                 }
@@ -583,7 +530,7 @@ struct SettingsSheet: View {
                         Label("Limpiar caché (mantiene tu cuenta)", systemImage: "trash")
                     }
                 } footer: {
-                    Text("Lumen iOS v3.1 • 120Hz LumenNativePlayer Engine")
+                    Text("Lumen iOS v4.0 • LumenPlaybackEngine + LumenCustomPlayer")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 6)
                 }

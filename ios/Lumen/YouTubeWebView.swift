@@ -79,56 +79,56 @@ final class LumenWebModel: ObservableObject {
     @AppStorage("autoPiPEnabled") var autoPiPEnabled = true
     @AppStorage("sponsorBlockEnabled") var sponsorBlockEnabled = true
     @AppStorage("playbackRate") var playbackRate = 1.0
-    @AppStorage("preferredVideoQuality") var preferredQualityRaw = VideoQuality.p720.rawValue
+    @AppStorage("preferredVideoQuality") var preferredQualityRaw = LumenQuality.p720.rawValue
 
-    var preferredQuality: VideoQuality {
-        get { VideoQuality(rawValue: preferredQualityRaw) ?? .p720 }
+    var preferredQuality: LumenQuality {
+        get { LumenQuality(rawValue: preferredQualityRaw) ?? .p720 }
         set {
             preferredQualityRaw = newValue.rawValue
-            playerManager.selectQuality(newValue)
+            engine.selectQuality(newValue)
             pushPreferredQualityToWebView(newValue)
             objectWillChange.send()
         }
     }
 
-    let playerManager = LumenPlayerManager()
+    let engine = LumenPlaybackEngine.shared
     weak var webView: WKWebView?
 
     private var sleepTimer: Timer?
     private var toastTask: DispatchWorkItem?
     private var suggestTask: Task<Void, Never>?
-    private var playerCancellable: AnyCancellable?
+    private var engineCancellable: AnyCancellable?
     private var lastSafeBottom: CGFloat = -1
     private var lastDockInset: CGFloat = -1
 
     init() {
-        let initialQuality = VideoQuality(rawValue: preferredQualityRaw) ?? .p720
-        playerManager.selectedQuality = initialQuality
-        playerManager.updateConfig(
+        let initialQuality = LumenQuality(rawValue: preferredQualityRaw) ?? .p720
+        engine.selectedQuality = initialQuality
+        engine.updateConfig(
             sponsorBlock: sponsorBlockEnabled,
             playbackRate: playbackRate,
             autoPiP: autoPiPEnabled,
             preferredQuality: initialQuality
         )
 
-        // Subscribe ONLY to structural PlayerState changes — NEVER to high-frequency playback ticks!
-        playerCancellable = playerManager.$state
+        // Subscribe ONLY to structural mode transitions (ZERO high-frequency clock redraws!)
+        engineCancellable = engine.$mode
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
-        playerManager.onToast = { [weak self] msg in
+        engine.onToast = { [weak self] msg in
             self?.showToast(msg)
         }
-        playerManager.onWebPlayerVisibilityChange = { [weak self] expandedActive in
+        engine.onWebPlayerVisibilityChange = { [weak self] expandedActive in
             self?.syncWebAudioGuard(expandedActive: expandedActive)
         }
-        playerManager.onPlaybackStateChanged = { [weak self] _ in
+        engine.onPlaybackStateChanged = { [weak self] _ in
             guard let self = self else { return }
-            self.syncWebAudioGuard(expandedActive: self.playerManager.showsExpandedSurface)
+            self.syncWebAudioGuard(expandedActive: self.engine.showsExpandedSurface)
         }
-        playerManager.onHistoryPing = { [weak self] videoId, currentTime, duration, isInitial in
+        engine.onHistoryPing = { [weak self] videoId, currentTime, duration, isInitial in
             self?.reportHistoryToWebView(
                 videoId: videoId,
                 currentTime: currentTime,
@@ -136,10 +136,10 @@ final class LumenWebModel: ObservableObject {
                 isInitial: isInitial
             )
         }
-        playerManager.onPiPClosedPauseWebView = { [weak self] in
+        engine.onPiPClosedPauseWebView = { [weak self] in
             self?.pauseAllWebMedia()
         }
-        playerManager.onRequestVideoDetailRoute = { [weak self] videoId in
+        engine.onRequestVideoDetailRoute = { [weak self] videoId in
             self?.ensureWatchDetailPageLoaded(for: videoId)
         }
     }
@@ -148,7 +148,7 @@ final class LumenWebModel: ObservableObject {
         sleepTimer?.invalidate()
         toastTask?.cancel()
         suggestTask?.cancel()
-        playerCancellable?.cancel()
+        engineCancellable?.cancel()
     }
 
     func showToast(_ message: String) {
@@ -168,7 +168,7 @@ final class LumenWebModel: ObservableObject {
     }
 
     func syncWebAudioGuard(expandedActive: Bool) {
-        let audioBlocking = playerManager.isVisible || playerManager.isPlaying
+        let audioBlocking = engine.isVisible || engine.isPlaying
         DispatchQueue.main.async {
             let js = "window.__lumenSetNativePlayerActive && window.__lumenSetNativePlayerActive(\(expandedActive ? "true" : "false"), \(audioBlocking ? "true" : "false"));"
             self.webView?.evaluateJavaScript(js, completionHandler: nil)
@@ -187,7 +187,7 @@ final class LumenWebModel: ObservableObject {
         }
     }
 
-    func pushPreferredQualityToWebView(_ quality: VideoQuality) {
+    func pushPreferredQualityToWebView(_ quality: LumenQuality) {
         let js = "window.__lumenSetPreferredQuality && window.__lumenSetPreferredQuality(\(jsonEscaped(quality.rawValue)));"
         DispatchQueue.main.async {
             self.webView?.evaluateJavaScript(js, completionHandler: nil)
@@ -204,8 +204,8 @@ final class LumenWebModel: ObservableObject {
     }
 
     private func reportHistoryToWebView(videoId: String, currentTime: Double, duration: Double, isInitial: Bool) {
-        let safeTitle = jsonEscaped(playerManager.currentTitle)
-        let safeAuthor = jsonEscaped(playerManager.currentAuthor)
+        let safeTitle = jsonEscaped(engine.currentTitle)
+        let safeAuthor = jsonEscaped(engine.currentAuthor)
         let js = """
         window.__lumenReportHistory && window.__lumenReportHistory(
           \(jsonEscaped(videoId)),
@@ -276,13 +276,13 @@ final class LumenWebModel: ObservableObject {
     }
 
     func expandCurrentVideoDetail() {
-        guard let vid = playerManager.currentVideoId else { return }
+        guard let vid = engine.currentVideoId else { return }
         ensureWatchDetailPageLoaded(for: vid)
-        playerManager.expandFromMini(triggerRouteSync: false)
+        engine.restoreFromMini(syncDetailRoute: false)
     }
 
     func minimizeToBrowse() {
-        playerManager.minimizeToMini()
+        engine.minimizeToMini()
         isShortsRoute = false
 
         let js = """
@@ -313,8 +313,8 @@ final class LumenWebModel: ObservableObject {
 
         if tab == .shorts {
             handleEnterShorts()
-        } else if playerManager.showsExpandedSurface {
-            playerManager.minimizeToMini()
+        } else if engine.showsExpandedSurface {
+            engine.minimizeToMini()
         }
 
         let targetPath = tab.destinationPath
@@ -367,8 +367,8 @@ final class LumenWebModel: ObservableObject {
         searchSuggestions = []
         isRootTabRoute = false
         isShortsRoute = false
-        if playerManager.showsExpandedSurface {
-            playerManager.minimizeToMini()
+        if engine.showsExpandedSurface {
+            engine.minimizeToMini()
         }
         if let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
            let url = URL(string: "https://m.youtube.com/results?search_query=\(encoded)") {
@@ -390,7 +390,7 @@ final class LumenWebModel: ObservableObject {
     func handleWatchVideo(_ videoId: String) {
         isShortsRoute = false
         isRootTabRoute = false
-        playerManager.openVideo(
+        engine.openVideo(
             videoId: videoId,
             autoPiP: autoPiPEnabled,
             sponsorBlock: sponsorBlockEnabled,
@@ -401,23 +401,22 @@ final class LumenWebModel: ObservableObject {
     }
 
     func handleLeaveWatch() {
-        // Never interrupt fullscreen or PiP on background WebView navigation events
-        if playerManager.state == .expanded {
-            playerManager.minimizeToMini()
+        if engine.mode == .expanded {
+            engine.minimizeToMini()
         }
-        syncWebAudioGuard(expandedActive: playerManager.showsExpandedSurface)
+        syncWebAudioGuard(expandedActive: engine.showsExpandedSurface)
     }
 
     func handleEnterShorts() {
         isShortsRoute = true
-        if playerManager.isVisible {
-            playerManager.close()
+        if engine.isVisible {
+            engine.close()
         }
         syncWebAudioGuard(expandedActive: false)
     }
 
     func syncConfig() {
-        playerManager.updateConfig(
+        engine.updateConfig(
             sponsorBlock: sponsorBlockEnabled,
             playbackRate: playbackRate,
             autoPiP: autoPiPEnabled,
@@ -443,11 +442,11 @@ final class LumenWebModel: ObservableObject {
             searchSuggestions = []
             return
         }
-        if playerManager.isFullscreen {
-            playerManager.exitFullscreen()
+        if engine.isFullscreen {
+            engine.exitFullscreen()
             return
         }
-        if playerManager.isExpanded {
+        if engine.isExpanded {
             minimizeToBrowse()
             return
         }
@@ -476,7 +475,7 @@ final class LumenWebModel: ObservableObject {
                 t.invalidate()
                 self.sleepTimer = nil
                 self.sleepRemainingSeconds = 0
-                self.playerManager.pause()
+                self.engine.pause()
                 self.pauseAllWebMedia()
                 self.showToast("Temporizador finalizado — vídeo pausado")
             }
@@ -616,13 +615,13 @@ struct YouTubeWebView: UIViewRepresentable {
                     self.model.showSettingsSheet = true
                 case "seek":
                     if let sec = body["seconds"] as? Double {
-                        self.model.playerManager.seek(to: sec)
+                        self.model.engine.seek(to: sec)
                     } else if let secInt = body["seconds"] as? Int {
-                        self.model.playerManager.seek(to: Double(secInt))
+                        self.model.engine.seek(to: Double(secInt))
                     }
                 case "webActualQuality":
                     if let label = body["label"] as? String {
-                        self.model.playerManager.syncWebFallbackBadge(label)
+                        self.model.engine.syncWebFallbackBadge(label)
                     }
                 case "toast":
                     if let msg = body["message"] as? String {
@@ -638,7 +637,7 @@ struct YouTubeWebView: UIViewRepresentable {
             DispatchQueue.main.async {
                 self.model.canGoBack = webView.canGoBack
                 self.model.syncConfig()
-                self.model.syncWebAudioGuard(expandedActive: self.model.playerManager.showsExpandedSurface)
+                self.model.syncWebAudioGuard(expandedActive: self.model.engine.showsExpandedSurface)
             }
         }
 

@@ -25,7 +25,7 @@ enum AdBlockEngine {
     static func buildInjectionScript(
         adBlockEnabled: Bool,
         backgroundAudioEnabled: Bool,
-        preferredQuality: VideoQuality = .p720
+        preferredQuality: LumenQuality = .p720
     ) -> String {
         let adFlag = adBlockEnabled ? "true" : "false"
         let bgFlag = backgroundAudioEnabled ? "true" : "false"
@@ -267,7 +267,7 @@ enum AdBlockEngine {
                 overflow: hidden !important;
               }
 
-              /* WatchPage: collapse web player completely when LumenNativePlayer is active */
+              /* WatchPage: collapse web player completely when LumenCustomPlayer is active */
               html.lumen-native-active #player-container-id,
               html.lumen-native-active .player-container,
               html.lumen-native-active .player-size,
@@ -752,7 +752,7 @@ enum AdBlockEngine {
 
           window.__lumenPauseAllMedia = function() { silenceAllWebMedia(false); };
 
-          // Prevent YouTube's web <video> from downloading/decoding while LumenNativePlayer owns playback
+          // Prevent YouTube's web <video> from downloading/decoding while LumenCustomPlayer owns playback
           try {
             const origMediaPlay = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function() {
@@ -887,7 +887,7 @@ enum AdBlockEngine {
 
           setTimeout(checkRoute, 80);
 
-          // Timestamp links in comments/description seek LumenNativePlayer directly
+          // Timestamp links in comments/description seek LumenCustomPlayer directly
           document.addEventListener('click', function(e) {
             if (!window.__lumenConfig.nativePlayerActive) return;
             const link = e.target && e.target.closest ? e.target.closest('a[href*="t="]') : null;

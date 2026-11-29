@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import AVFoundation
 
-// MARK: - AppDelegate for True Landscape Fullscreen Orientation Control
+// MARK: - AppDelegate for Strict Orientation Control (Portrait Default, Landscape Fullscreen Only)
 
 final class LumenAppDelegate: NSObject, UIApplicationDelegate {
     static var orientationLock: UIInterfaceOrientationMask = .portrait
@@ -32,7 +32,7 @@ final class LumenAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-// MARK: - Restore Native iOS Left-Edge Swipe Back on All Navigation Stacks (Even with Hidden NavBar)
+// MARK: - Restore Native iOS Left-Edge Swipe Back on All Navigation Stacks
 
 extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
     open override func viewDidLoad() {
@@ -61,9 +61,9 @@ struct LumenApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        AudioSessionManager.shared.configureIfNeeded()
-        LocalHLSServer.shared.startIfNeeded()
-        YouTubeNativeExtractor.prewarm()
+        LumenAudioSession.shared.configureIfNeeded()
+        _ = LumenPlaybackEngine.shared
+        LumenStreamResolver.prewarm()
     }
 
     var body: some Scene {
@@ -72,42 +72,15 @@ struct LumenApp: App {
                 .preferredColorScheme(.dark)
         }
         .onChange(of: scenePhase) { newPhase in
-            if newPhase == .active {
-                AudioSessionManager.shared.ensureActive()
-                LocalHLSServer.shared.startIfNeeded()
+            switch newPhase {
+            case .active:
+                LumenAudioSession.shared.ensureActive()
+                LumenPlaybackEngine.shared.handleWillEnterForeground()
+            case .background:
+                LumenPlaybackEngine.shared.handleDidEnterBackground()
+            default:
+                break
             }
         }
-    }
-}
-
-// MARK: - Audio Session Manager
-
-final class AudioSessionManager {
-    static let shared = AudioSessionManager()
-
-    private var isConfigured = false
-
-    private init() {}
-
-    func configureIfNeeded() {
-        let session = AVAudioSession.sharedInstance()
-        if !isConfigured || session.category != .playback {
-            do {
-                try session.setCategory(.playback, mode: .moviePlayback, options: [])
-                isConfigured = true
-            } catch {
-                // Retry on next playback activation
-            }
-        }
-        ensureActive()
-    }
-
-    func ensureActive() {
-        let session = AVAudioSession.sharedInstance()
-        if !isConfigured {
-            try? session.setCategory(.playback, mode: .moviePlayback, options: [])
-            isConfigured = true
-        }
-        try? session.setActive(true, options: [])
     }
 }
