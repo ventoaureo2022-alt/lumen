@@ -334,25 +334,6 @@ final class LumenPlaybackEngine: ObservableObject {
         saveCurrentHistory(force: true)
     }
 
-    /// Best-effort PiP right before the app leaves the foreground (lock button, Home, app switch).
-    private func attemptAutomaticPiP() {
-        guard isVisible, shouldBePlaying, autoPiPEnabled, !isPiPActive, currentVideoId != nil else { return }
-        guard embedEngine.isReadyForCommands else { return }
-        LumenAudioSession.shared.ensureActive()
-        piPRequestSource = "background"
-        embedEngine.enterPictureInPicture()
-        embedEngine.readPresentationMode(after: 0.7) { [weak self] mode in
-            guard let self = self else { return }
-            if mode == "picture-in-picture" {
-                self.isPiPActive = true
-                if self.mode != .fullscreen { self.mode = .pip }
-                LumenDiag.log("PiP entered automatically (background)")
-            } else {
-                LumenDiag.log("automatic PiP refused by WebKit")
-            }
-        }
-    }
-
     private func snapshotPositionForBackground() {
         let pos = max(clock.currentTime, lastConfirmedTime)
         if pos.isFinite && pos > 0 { resumeTargetSecond = pos }

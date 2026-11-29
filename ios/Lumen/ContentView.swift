@@ -9,10 +9,18 @@ private enum WindowSafeInsets {
         for scene in scenes {
             if let win = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first {
                 let i = win.safeAreaInsets
-                return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
+                // UIKit reports zeros until the window is attached (seen at launch). Falling back to
+                // the documented 18 Pro Max geometry keeps the player below the Dynamic Island.
+                if i.top > 0 || i.bottom > 0 {
+                    return EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
+                }
+                break
             }
         }
-        return EdgeInsets()
+        let height = UIScreen.main.bounds.height
+        let width = UIScreen.main.bounds.width
+        let isZoom = min(width, height) <= 390
+        return EdgeInsets(top: isZoom ? 54 : 62, leading: 0, bottom: 34, trailing: 0)
     }
 }
 
