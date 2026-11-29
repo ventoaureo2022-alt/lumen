@@ -183,11 +183,10 @@ final class LumenPlaybackEngine: ObservableObject {
     var onPlaybackStateChanged: ((Bool) -> Void)?
     var onPiPClosedPauseWebView: (() -> Void)?
     var onRequestVideoDetailRoute: ((String) -> Void)?
-    /// Wired by the HUD so in-page gestures can drive native controls.
-    var onToggleControls: (() -> Void)?
-    var onSeekRipple: ((String) -> Void)?
-
-    // Convenience state accessors
+    /// HUD toggle/ripple requests are published values, never stored view closures: a captured
+    /// SwiftUI view copy can outlive its state storage and crash when touched from WebKit.
+    @Published var hudToggleNonce: Int = 0
+    @Published var seekRippleRequest: String?
     var isVisible: Bool { mode != .hidden }
     var isMini: Bool { mode == .mini }
     var isExpanded: Bool { mode == .expanded }
@@ -950,18 +949,27 @@ final class LumenPlaybackEngine: ObservableObject {
     private func handlePageGesture(_ action: String, _ value: Double) {
         guard isVisible else { return }
         if !pageGesturesAlive {
-            pageGesturesAlive = true
-            LumenDiag.log("page gestures alive")
+            // Publish on the next runloop: mutating @Published in the middle of a SwiftUI pass is
+            // undefined behaviour and was the last remaining crash surface on a video tap.
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, !self.pageGesturesAlive else { return }
+                self.pageGesturesAlive = true
+                LumenDiag.log("page gestures alive")
+            }
         }
         switch action {
         case "tap":
-            onToggleControls?()
+            // Never mutate SwiftUI-observed state synchronously from a WebKit callback.
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.hudToggleNonce &+= 1
+            }
         case "doubleTapLeft":
             skip(by: -10)
-            onSeekRipple?("-10s")
+            DispatchQueue.main.async { [weak self] in self?.seekRippleRequest = "-10s" }
         case "doubleTapRight":
             skip(by: 10)
-            onSeekRipple?("+10s")
+            DispatchQueue.main.async { [weak self] in self?.seekRippleRequest = "+10s" }
         case "scrub":
             if scrubBaseTime <= 0 { scrubBaseTime = max(clock.currentTime, 0) }
             let total = max(clock.duration, 1)

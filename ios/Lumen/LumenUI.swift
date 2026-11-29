@@ -685,8 +685,6 @@ struct LumenPlayerView: View {
         .padding(.bottom, isMini ? dockTotalBottomOffset : 0)
         .shadow(color: .black.opacity(isMini ? 0.55 : 0.25), radius: isMini ? 18 : 10, y: isMini ? 8 : 4)
         .onAppear {
-            engine.onToggleControls = { toggleControls() }
-            engine.onSeekRipple = { text in showSeekRipple(text) }
             engine.armPiPHotspot(isExpandedSurface ? pipRect : nil, armed: controlsVisible)
             scheduleHideControls()
         }
@@ -695,11 +693,17 @@ struct LumenPlayerView: View {
             dragY = 0
             miniDragY = 0
             controlsVisible = true
-            engine.onToggleControls = { toggleControls() }
-            engine.onSeekRipple = { text in showSeekRipple(text) }
             scheduleHideControls()
             let isExpandedNow = (mode == .expanded || mode == .fullscreen)
             engine.armPiPHotspot(isExpandedNow ? hudPiPRect(for: containerSize) : nil, armed: true)
+        }
+        .onChange(of: engine.hudToggleNonce) { _ in
+            toggleControls()
+        }
+        .onChange(of: engine.seekRippleRequest) { text in
+            guard let text = text else { return }
+            showSeekRipple(text)
+            engine.seekRippleRequest = nil
         }
         .onChange(of: engine.pageGesturesAlive) { _ in
             scheduleHideControls()
