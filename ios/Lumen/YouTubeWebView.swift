@@ -512,6 +512,14 @@ final class LumenWebModel: ObservableObject {
                 let isGoogleHost = host.contains("google.com") || host.contains("youtube.com")
                 return isGoogleHost && markers.contains(cookie.name)
             }
+            // Honest diagnostic: exactly which session markers exist and on which domain, so a
+            // "sigue todo igual" report can be diagnosed from the copied Diagnóstico instead of guessed.
+            let found = cookies.filter { cookie in
+                let host = cookie.domain.lowercased()
+                return (host.contains("google.com") || host.contains("youtube.com")) && markers.contains(cookie.name)
+            }.map { "\($0.name)@\($0.domain)" }
+            let ytMarker = found.contains { $0.hasSuffix("youtube.com") }
+            LumenDiag.log("signin \(signed ? "yes" : "no") ytSession=\(ytMarker ? "yes" : "no") cookies=[\(found.prefix(10).joined(separator: ","))]")
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if self.isSignedIn != signed { self.isSignedIn = signed }
