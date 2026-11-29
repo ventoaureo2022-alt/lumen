@@ -986,7 +986,11 @@ final class LumenPlaybackEngine: ObservableObject {
     /// Swipe down = the natural "minimize" gesture, and the ONLY place where real user activation
     /// exists for WebKit PiP. PiP first, in-app mini player as a guaranteed fallback.
     private func handleSwipeDownGesture() {
-        if mode == .fullscreen { exitFullscreen() }
+        // In fullscreen, a downward swipe means "leave fullscreen" (predictable), not "start PiP".
+        if mode == .fullscreen {
+            exitFullscreen()
+            return
+        }
         startCompactPiP()
         // Give WebKit + our verification chain (~1.05 s) time to confirm PiP before falling back.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
