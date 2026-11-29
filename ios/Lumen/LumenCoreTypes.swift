@@ -423,10 +423,10 @@ enum LumenEmbedConfig {
         muted: Bool = false
     ) -> String {
         let safeId = sanitizeVideoId(videoId)
-        let iframeSrc = embedURLString(videoId: safeId, startSeconds: startSeconds)
         let qualityToken = preferredQuality.ytToken
         let qualityHeight = preferredQuality.targetHeight
         let clampedRate = min(2.0, max(0.25, playbackRate))
+        let startInt = max(0, Int(startSeconds.rounded(.down)))
         let startSecStr = String(format: "%.2f", max(0, startSeconds))
 
         return """
@@ -455,7 +455,7 @@ enum LumenEmbedConfig {
               background: #000000;
               pointer-events: none !important;
             }
-            #lumen-yt-frame {
+            #lumen-yt-frame, #lumen-stage iframe {
               position: absolute;
               inset: 0;
               width: 100%;
@@ -468,14 +468,7 @@ enum LumenEmbedConfig {
         </head>
         <body>
           <div id="lumen-stage">
-            <iframe
-              id="lumen-yt-frame"
-              src="\(iframeSrc)"
-              frameborder="0"
-              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-              allowfullscreen
-              playsinline
-            ></iframe>
+            <div id="lumen-yt-frame"></div>
           </div>
           <script>
             (function() {
@@ -499,9 +492,13 @@ enum LumenEmbedConfig {
                 } catch (e) {}
               }
 
+              function getIframe() {
+                return document.querySelector('#lumen-stage iframe') || document.getElementById('lumen-yt-frame');
+              }
+
               function sendToChildFrame(cmdObj) {
                 try {
-                  const frame = document.getElementById('lumen-yt-frame');
+                  const frame = getIframe();
                   if (frame && frame.contentWindow) {
                     frame.contentWindow.postMessage(cmdObj, '*');
                   }
@@ -608,7 +605,27 @@ enum LumenEmbedConfig {
               }
 
               window.onYouTubeIframeAPIReady = function() {
+                post({ type: 'debug', msg: 'iframe_api_ready' });
                 player = new YT.Player('lumen-yt-frame', {
+                  host: '\(embedOrigin)',
+                  width: '100%',
+                  height: '100%',
+                  videoId: activeVideoId,
+                  playerVars: {
+                    enablejsapi: 1,
+                    playsinline: 1,
+                    controls: 0,
+                    rel: 0,
+                    iv_load_policy: 3,
+                    modestbranding: 1,
+                    fs: 0,
+                    autoplay: 1,
+                    disablekb: 1,
+                    cc_load_policy: 0,
+                    mute: desiredMuted ? 1 : 0,
+                    start: \(startInt),
+                    origin: '\(embedOrigin)'
+                  },
                   events: {
                     onReady: function(ev) {
                       isReady = true;
@@ -696,7 +713,7 @@ enum LumenEmbedConfig {
 
               window.__lumenPause = function() {
                 try {
-                  const frame = document.getElementById('lumen-yt-frame');
+                  const frame = getIframe();
                   if (frame && frame.contentDocument) {
                     frame.contentDocument.querySelectorAll('video,audio').forEach(function(m) { try { m.pause(); } catch (e) {} });
                   }
@@ -736,7 +753,7 @@ enum LumenEmbedConfig {
 
               window.__lumenSetAspectFill = function(fill) {
                 try {
-                  const frame = document.getElementById('lumen-yt-frame');
+                  const frame = getIframe();
                   if (frame && frame.contentDocument && frame.contentDocument.documentElement) {
                     frame.contentDocument.documentElement.classList.toggle('lumen-aspect-fill', Boolean(fill));
                   }
@@ -747,7 +764,7 @@ enum LumenEmbedConfig {
               window.__lumenEnterPiP = function() {
                 let invokedSync = false;
                 try {
-                  const frame = document.getElementById('lumen-yt-frame');
+                  const frame = getIframe();
                   const v = frame && frame.contentDocument ? (frame.contentDocument.querySelector('video.html5-main-video') || frame.contentDocument.querySelector('video')) : null;
                   if (v && typeof v.webkitSetPresentationMode === 'function') {
                     v.webkitSetPresentationMode('picture-in-picture');
@@ -762,7 +779,7 @@ enum LumenEmbedConfig {
 
               window.__lumenExitPiP = function() {
                 try {
-                  const frame = document.getElementById('lumen-yt-frame');
+                  const frame = getIframe();
                   const v = frame && frame.contentDocument ? (frame.contentDocument.querySelector('video.html5-main-video') || frame.contentDocument.querySelector('video')) : null;
                   if (v && typeof v.webkitSetPresentationMode === 'function' && v.webkitPresentationMode === 'picture-in-picture') {
                     v.webkitSetPresentationMode('inline');
@@ -783,10 +800,15 @@ enum LumenEmbedConfig {
                 };
               };
 
+              window.addEventListener('error', function(e) {
+                post({ type: 'debug', msg: 'js_err:' + (e && e.message ? e.message : 'unknown') });
+              });
+
               // Load Official YouTube IFrame API asynchronously
               const tag = document.createElement('script');
               tag.src = 'https://www.youtube.com/iframe_api';
               tag.async = true;
+              tag.onerror = function() { post({ type: 'debug', msg: 'iframe_api_load_failed' }); };
               document.head.appendChild(tag);
             })();
           </script>

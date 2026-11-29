@@ -203,6 +203,9 @@ jobs:
           import AppKit
           import WebKit
 
+          setbuf(stdout, nil)
+          setbuf(stderr, nil)
+
           // Compiles directly against ios/Lumen/LumenCoreTypes.swift and ios/Lumen/LumenLocalStore.swift!
           // Executes ALL 5 mandatory exit criteria with [LUMEN_FINAL_CHECK] PASS/FAIL logs on REAL Apple WebKit WKWebView:
           // 1) Long video (>10 min) -> play 10s -> seek to 50% & 80% -> continuous playback, zero 403 / mid-video cutoff
@@ -356,9 +359,21 @@ jobs:
                           lastErrorCode = code
                           print("[LUMEN_FINAL_CHECK] EMBED_ERROR code=\(code)")
                       }
+                  case "debug":
+                      if let msg = body["msg"] as? String {
+                          print("[LUMEN_FINAL_CHECK] DEBUG \(msg)")
+                      }
                   default:
                       break
                   }
+              }
+
+              func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+                  print("[LUMEN_FINAL_CHECK] NAV_FAIL \(error.localizedDescription)")
+              }
+
+              func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+                  print("[LUMEN_FINAL_CHECK] PROV_NAV_FAIL \(error.localizedDescription)")
               }
           }
 
