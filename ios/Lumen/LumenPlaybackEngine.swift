@@ -1034,7 +1034,7 @@ final class LumenPlaybackEngine: ObservableObject {
             handleSwipeDownGesture()
         case "speedBoost":
             embedEngine.setPlaybackRate(2.0)
-            onToast?("2× mientras se mantiene")
+            onToast?("2x mientras se mantiene")
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self = self else { return }
                 self.embedEngine.setPlaybackRate(self.playbackRate)
