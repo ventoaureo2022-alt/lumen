@@ -206,21 +206,19 @@ struct ContentView: View {
                         .zIndex(45)
                     }
 
-                    // 6. Liquid Glass Toast (only when no player is mounted; otherwise the root toast shows)
-                    if !engine.isVisible, let toast = model.toastMessage {
-                        toastPill(toast)
-                            .padding(.top, showTopBar ? topBarHeight + 8 : 10)
-                            .zIndex(95)
-                    }
+                    // (The single toast lives at the root level, LAYER 2 below.)
                 }
                 .onAppear {
-                    model.syncLayoutMetrics(safeBottom: safeGeo.safeAreaInsets.bottom, dockInset: totalBottomWebInset + safeGeo.safeAreaInsets.bottom)
+                    let sb = WindowSafeInsets.current().bottom
+                    model.syncLayoutMetrics(safeBottom: sb, dockInset: totalBottomWebInset + sb)
                 }
                 .onChange(of: totalBottomWebInset) { newVal in
-                    model.syncLayoutMetrics(safeBottom: safeGeo.safeAreaInsets.bottom, dockInset: newVal + safeGeo.safeAreaInsets.bottom)
+                    let sb = WindowSafeInsets.current().bottom
+                    model.syncLayoutMetrics(safeBottom: sb, dockInset: newVal + sb)
                 }
                 .onChange(of: safeGeo.size) { _ in
-                    model.syncLayoutMetrics(safeBottom: safeGeo.safeAreaInsets.bottom, dockInset: totalBottomWebInset + safeGeo.safeAreaInsets.bottom)
+                    let sb = WindowSafeInsets.current().bottom
+                    model.syncLayoutMetrics(safeBottom: sb, dockInset: totalBottomWebInset + sb)
                 }
             }
             .opacity(engine.isFullscreen ? 0 : 1)
@@ -235,7 +233,7 @@ struct ContentView: View {
                     let inlineH = min((safeW * 9.0 / 16.0).rounded(), (safeH * 0.42).rounded())
                     let topPad: CGFloat = engine.isFullscreen
                         ? 26
-                        : (engine.isVisible ? insets.top + inlineH + 8 : insets.top + 58)
+                        : (engine.showsExpandedSurface ? insets.top + inlineH + 8 : insets.top + 58)
                     VStack(spacing: 0) {
                         toastPill(toast)
                             .padding(.top, topPad)
@@ -597,7 +595,7 @@ struct SettingsSheet: View {
                     Toggle("Audio del navegador en segundo plano", isOn: $model.backgroundAudioEnabled)
                         .onChange(of: model.backgroundAudioEnabled) { _ in model.syncConfig() }
 
-                    Text("Gestos: toque = controles · doble toque = ±10 s · mantén pulsado = 2x · desliza arriba = pantalla completa · desliza abajo = PiP")
+                    Text("Gestos: toque = controles | doble toque = +/-10 s | manten pulsado = 2x | desliza arriba = pantalla completa | desliza abajo = PiP (si no esta disponible, minimiza; en pantalla completa sale de ella)")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -618,9 +616,9 @@ struct SettingsSheet: View {
                     premiumStatus("PiP (deslizar abajo)", "Activa", "pip", .green)
                     premiumStatus("Capítulos del creador", "Activa", "list.bullet", .green)
                     premiumStatus("SponsorBlock", "Activa", "forward.end.alt", .green)
-                    premiumStatus("Velocidad 0.25x–2x", "Activa", "speedometer", .green)
+                    premiumStatus("Velocidad 0.75x-2x", "Activa", "speedometer", .green)
                     premiumStatus("Audio en segundo plano sin PiP", "Sin verificar", "music.note", .orange)
-                    premiumStatus("Historial local (este iPhone)", "Activa", "clock.arrow.circlepath", .green)
+                    premiumStatus("Historial local de videos (no Shorts)", "Activa", "clock.arrow.circlepath", .green)
                     premiumStatus("Suscripciones e historial de YouTube", "Según Google", "person.crop.circle", .orange)
                     premiumStatus("1080p sin límite (bitrate Premium)", "No disponible", "lock.fill", .red)
                     premiumStatus("Descargas offline", "No disponible", "arrow.down.circle", .red)
@@ -642,6 +640,11 @@ struct SettingsSheet: View {
                 }
 
                 Section("Temporizador de apagado") {
+                    if model.sleepRemainingSeconds > 0 {
+                        Text("Se pausara en \(model.sleepRemainingSeconds / 60):\(String(format: "%02d", model.sleepRemainingSeconds % 60))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                     HStack(spacing: 8) {
                         timerButton("Off", minutes: 0)
                         timerButton("15m", minutes: 15)
@@ -778,7 +781,7 @@ struct SettingsSheet: View {
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showQueueSheet) { LumenQueueSheet() }
+        .sheet(isPresented: $showQueueSheet) { LumenQueueSheet(model: model) }
     }
 
     private func timerButton(_ title: String, minutes: Int) -> some View {
@@ -794,6 +797,7 @@ struct SettingsSheet: View {
 // MARK: - Manual Play Queue Sheet
 
 struct LumenQueueSheet: View {
+    let model: LumenWebModel
     @ObservedObject var store = LumenLocalStore.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -817,13 +821,14 @@ struct LumenQueueSheet: View {
                             }
                             Spacer()
                             Button {
-                                LumenPlaybackEngine.shared.openVideo(
+                                model.openLocalVideo(
                                     videoId: item.videoId,
                                     title: item.title,
-                                    author: item.channelName,
+                                    channelName: item.channelName,
                                     channelId: item.channelId
                                 )
                                 store.removeFromQueue(videoId: item.videoId)
+                                model.showSettingsSheet = false
                                 dismiss()
                             } label: {
                                 Image(systemName: "play.circle.fill")

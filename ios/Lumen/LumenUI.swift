@@ -50,6 +50,8 @@ struct LumenVideoHostView: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            // A transient 0x0 layout pass must never collapse the video surface.
+            guard bounds.width > 1, bounds.height > 1 else { return }
             for sub in subviews {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -267,12 +269,35 @@ struct LumenEdgeBackDetector: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onEdgeBack: onEdgeBack) }
 
     func makeUIView(context: Context) -> UIView {
-        let v = UIView(frame: .zero)
+        let v = EdgeHostView(frame: .zero)
         v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
         let edge = UIScreenEdgePanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleEdge(_:)))
         edge.edges = .left
-        v.addGestureRecognizer(edge)
+        // Observe only: never cancel or delay the touches that content underneath receives.
+        edge.cancelsTouchesInView = false
+        edge.delaysTouchesBegan = false
+        edge.delaysTouchesEnded = false
+        v.edgeRecognizer = edge
         return v
+    }
+
+    /// Invisible marker view that hosts the edge recognizer on its WINDOW, so the view itself
+    /// never intercepts a touch (it is hit-test transparent) and covers no content.
+    final class EdgeHostView: UIView {
+        var edgeRecognizer: UIScreenEdgePanGestureRecognizer?
+        private weak var attachedWindow: UIWindow?
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let gr = edgeRecognizer {
+                attachedWindow?.removeGestureRecognizer(gr)
+                window?.addGestureRecognizer(gr)
+            }
+            attachedWindow = window
+        }
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
@@ -451,13 +476,15 @@ private struct LumenBottomControlsBar: View {
             let w = g.size.width
             let dur = max(clock.duration, 1)
             let t = max(clock.currentTime, 0)
+            // The 1 pt spacing between segments must be subtracted or the strip overflows.
+            let usableW = max(0, w - CGFloat(max(0, chapters.count - 1)))
             HStack(spacing: 1) {
                 ForEach(0..<chapters.count, id: \.self) { idx in
                     let ch = chapters[idx]
                     let next = (idx + 1 < chapters.count) ? chapters[idx + 1].start : dur
                     let segStart = min(max(0, ch.start), dur)
                     let segEnd = min(max(next, segStart + 0.01), dur)
-                    let segW = max(0, w * CGFloat((segEnd - segStart) / dur))
+                    let segW = max(0, usableW * CGFloat((segEnd - segStart) / dur))
                     let isActive = t >= ch.start && t < next
                     Capsule()
                         .fill(isActive ? coralStart : Color.white.opacity(0.18))

@@ -13,6 +13,8 @@ struct LumenAccountView: View {
     let onCancel: () -> Void
 
     @State private var estimatedProgress: Double = 0
+    @State private var loadErrorMessage: String?
+    @State private var reloadToken: Int = 0
 
     private let coralStart = Color(red: 1.0, green: 0.37, blue: 0.23)
 
@@ -24,11 +26,43 @@ struct LumenAccountView: View {
     var body: some View {
         NavigationView {
             VStack(spacing: 0) {
-                LumenSignInWebView(
-                    estimatedProgress: $estimatedProgress,
-                    onSignedIn: { onSignedIn() }
-                )
-                .background(Color.white)
+                ZStack {
+                    LumenSignInWebView(
+                        estimatedProgress: $estimatedProgress,
+                        reloadToken: reloadToken,
+                        onSignedIn: { onSignedIn() },
+                        onError: { loadErrorMessage = $0 }
+                    )
+                    .background(Color.white)
+
+                    if let errorText = loadErrorMessage {
+                        VStack(spacing: 12) {
+                            Image(systemName: "wifi.exclamationmark")
+                                .font(.system(size: 32, weight: .semibold))
+                                .foregroundColor(coralStart)
+
+                            Text("No se pudo cargar el inicio de sesion")
+                                .font(.headline)
+                                .foregroundColor(.primary)
+                                .multilineTextAlignment(.center)
+
+                            Text(errorText)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+
+                            Button("Reintentar") {
+                                loadErrorMessage = nil
+                                reloadToken += 1
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(coralStart)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.white)
+                    }
+                }
 
                 accountFooter
             }
@@ -49,9 +83,9 @@ struct LumenAccountView: View {
             ProgressView(value: min(max(estimatedProgress, 0), 1))
                 .progressViewStyle(.linear)
                 .tint(coralStart)
-                .accessibilityLabel("Progreso de carga del inicio de sesión")
+                .accessibilityLabel("Progreso de carga del inicio de sesion")
 
-            Text("Inicia sesión con tu cuenta de Google. La sesión se guarda solo en este iPhone.")
+            Text("Inicia sesion con tu cuenta de Google. La sesion se guarda solo en este iPhone.")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .multilineTextAlignment(.center)
@@ -71,7 +105,9 @@ struct LumenAccountView: View {
 /// default one, which is what makes the session usable by the browsing WebView.
 struct LumenSignInWebView: UIViewRepresentable {
     @Binding var estimatedProgress: Double
+    let reloadToken: Int
     let onSignedIn: () -> Void
+    let onError: (String?) -> Void
 
     private static let desktopSafariUA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
@@ -80,7 +116,11 @@ struct LumenSignInWebView: UIViewRepresentable {
         "https://accounts.google.com/ServiceLogin?hl=es&continue=https%3A%2F%2Fm.youtube.com%2F"
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onSignedIn: onSignedIn, onProgress: { estimatedProgress = $0 })
+        Coordinator(
+            onSignedIn: onSignedIn,
+            onProgress: { estimatedProgress = $0 },
+            onError: onError
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -90,7 +130,7 @@ struct LumenSignInWebView: UIViewRepresentable {
         config.websiteDataStore = .default()
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsInlineMediaPlayback = true
-        config.defaultWebpagePreferences.preferredContentMode = .mobile
+        config.defaultWebpagePreferences.preferredContentMode = .desktop
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = Self.desktopSafariUA
@@ -106,6 +146,7 @@ struct LumenSignInWebView: UIViewRepresentable {
         }
 
         context.coordinator.observeProgress(of: webView)
+        context.coordinator.lastReloadToken = reloadToken
 
         if let url = URL(string: Self.signInURL) {
             webView.load(URLRequest(url: url))
@@ -116,18 +157,34 @@ struct LumenSignInWebView: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onProgress = { estimatedProgress = $0 }
         context.coordinator.onSignedIn = onSignedIn
+        context.coordinator.onError = onError
+        if reloadToken != context.coordinator.lastReloadToken {
+            context.coordinator.lastReloadToken = reloadToken
+            if let currentURL = uiView.url {
+                uiView.load(URLRequest(url: currentURL))
+            } else if let url = URL(string: Self.signInURL) {
+                uiView.load(URLRequest(url: url))
+            }
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var onSignedIn: () -> Void
         var onProgress: (Double) -> Void
+        var onError: (String?) -> Void
+        var lastReloadToken: Int = 0
 
         private var progressObservation: NSKeyValueObservation?
         private var didReportSignIn = false
 
-        init(onSignedIn: @escaping () -> Void, onProgress: @escaping (Double) -> Void) {
+        init(
+            onSignedIn: @escaping () -> Void,
+            onProgress: @escaping (Double) -> Void,
+            onError: @escaping (String?) -> Void
+        ) {
             self.onSignedIn = onSignedIn
             self.onProgress = onProgress
+            self.onError = onError
         }
 
         deinit {
@@ -145,19 +202,63 @@ struct LumenSignInWebView: UIViewRepresentable {
             }
         }
 
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            DispatchQueue.main.async {
+                self.onError(nil)
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            handleNavigationError(error)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            handleNavigationError(error)
+        }
+
+        private func handleNavigationError(_ error: Error) {
+            let nsError = error as NSError
+            // Normal redirects during Google OAuth cancel in-flight loads; ignore those.
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                return
+            }
+            if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+                return
+            }
+            let message = nsError.localizedDescription
+            DispatchQueue.main.async {
+                self.onProgress(0)
+                self.onError(message)
+            }
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            // SAPISID / __Secure-*PSID / SID / LOGIN_INFO are only ever present after a real Google
-            // login, so their existence in the shared jar means the flow succeeded.
+            // Require a valid non-expired YouTube session cookie, or landing on m.youtube.com
+            // with valid Google/YouTube session cookies so the sheet never closes mid-OAuth.
+            let currentHost = (webView.url?.host ?? "").lowercased()
+            let onYouTube = currentHost == "m.youtube.com"
+                || currentHost == "youtube.com"
+                || currentHost.hasSuffix(".youtube.com")
+
             WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+                let now = Date()
                 let markers: Set<String> = [
                     "SAPISID", "SID", "HSID", "SSID", "APISID", "LOGIN_INFO",
                     "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID"
                 ]
-                let signedIn = cookies.contains { cookie in
+                var hasYouTubeCookie = false
+                var hasGoogleCookie = false
+                for cookie in cookies {
+                    guard markers.contains(cookie.name), !cookie.value.isEmpty else { continue }
+                    if let expires = cookie.expiresDate, expires <= now { continue }
                     let host = cookie.domain.lowercased()
-                    let isGoogleHost = host.contains("google.com") || host.contains("youtube.com")
-                    return isGoogleHost && markers.contains(cookie.name)
+                    if host == "youtube.com" || host.hasSuffix(".youtube.com") {
+                        hasYouTubeCookie = true
+                    } else if host == "google.com" || host.hasSuffix(".google.com") {
+                        hasGoogleCookie = true
+                    }
                 }
+                let signedIn = hasYouTubeCookie || (onYouTube && hasGoogleCookie)
                 guard signedIn else { return }
                 DispatchQueue.main.async {
                     guard let self = self, !self.didReportSignIn else { return }

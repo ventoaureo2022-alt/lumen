@@ -303,24 +303,31 @@ final class LumenWebModel: ObservableObject {
         engine.minimizeToMini()
         isShortsRoute = false
 
+        let currentPath = webView?.url?.path ?? ""
+
         if activeTab == .subscriptions || activeTab == .profile {
             isRootTabRoute = true
+            // A video opened from a native tab leaves the hidden web view on /watch: step back.
+            if currentPath == "/watch", let wv = webView {
+                if wv.canGoBack { wv.goBack() } else if let url = URL(string: "https://m.youtube.com") { wv.load(URLRequest(url: url)) }
+            }
             syncWebAudioGuard(expandedActive: false)
             return
         }
 
-        let js = """
-        (function() {
-          if (location.pathname === '/watch') {
-            var homeLink = document.querySelector('ytm-pivot-bar-item-renderer a[href="/"]');
-            if (homeLink) { homeLink.click(); return; }
-            location.assign('https://m.youtube.com/');
-          }
-        })();
-        """
-        webView?.evaluateJavaScript(js, completionHandler: nil)
-        activeTab = .home
-        isRootTabRoute = true
+        if currentPath == "/watch", let wv = webView {
+            // Return to wherever the video was opened from (results, channel, home...).
+            if wv.canGoBack {
+                wv.goBack()
+            } else if let url = URL(string: "https://m.youtube.com") {
+                wv.load(URLRequest(url: url))
+            }
+            activeTab = .home
+            isRootTabRoute = true
+        } else if currentPath.isEmpty || currentPath == "/" {
+            activeTab = .home
+            isRootTabRoute = true
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
             self.syncWebAudioGuard(expandedActive: false)
         }
@@ -346,10 +353,12 @@ final class LumenWebModel: ObservableObject {
         // Google suele bloquear dentro de apps, así que nunca es el camino principal.
         if tab == .profile || tab == .subscriptions {
             if tab == .subscriptions { localStore.refreshSubscriptionFeed() }
+            pauseAllWebMedia()
             return
         }
 
         let targetPath = tab.destinationPath
+        let startPath = webView?.url?.path ?? ""
         let js = """
         (function() {
           var target = \(jsonEscaped(targetPath));
@@ -370,7 +379,10 @@ final class LumenWebModel: ObservableObject {
             guard let self = self, let wv = self.webView, self.activeTab == tab else { return }
             let rawPath = wv.url?.path ?? ""
             let currentPath = rawPath.isEmpty ? "/" : rawPath
+            // The route already changed by itself (pivot click, search, video opened): leave it.
+            guard rawPath == startPath else { return }
             guard currentPath != targetPath else { return }
+            if targetPath != "/", currentPath.hasPrefix(targetPath) { return }
             wv.evaluateJavaScript("location.assign('https://m.youtube.com\(targetPath)')", completionHandler: nil)
         }
     }
@@ -482,6 +494,7 @@ final class LumenWebModel: ObservableObject {
     func reload() {
         if activeTab == .subscriptions {
             localStore.refreshSubscriptionFeed()
+            if webView?.url != nil { webView?.reload() }
         } else {
             webView?.reload()
         }
@@ -702,10 +715,13 @@ struct YouTubeWebView: UIViewRepresentable {
         model.webView = webView
 
         let ruleId = "LumenBrowseAdBlockerV7"
+        let coordinator = context.coordinator
         let loadHome: (WKContentRuleList?) -> Void = { ruleList in
             DispatchQueue.main.async {
+                coordinator.ruleList = ruleList
                 if let ruleList = ruleList, self.model.adBlockEnabled {
                     webView.configuration.userContentController.add(ruleList)
+                    coordinator.ruleListApplied = true
                 }
                 if let url = URL(string: "https://m.youtube.com") {
                     webView.load(URLRequest(url: url))
@@ -729,10 +745,24 @@ struct YouTubeWebView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        // Native blocker toggle: really add / remove the compiled rule list (applies from the next load).
+        let coordinator = context.coordinator
+        guard let ruleList = coordinator.ruleList else { return }
+        let ucc = uiView.configuration.userContentController
+        if model.adBlockEnabled && !coordinator.ruleListApplied {
+            ucc.add(ruleList)
+            coordinator.ruleListApplied = true
+        } else if !model.adBlockEnabled && coordinator.ruleListApplied {
+            ucc.remove(ruleList)
+            coordinator.ruleListApplied = false
+        }
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let model: LumenWebModel
+        var ruleList: WKContentRuleList?
+        var ruleListApplied = false
 
         init(model: LumenWebModel) {
             self.model = model
@@ -825,6 +855,16 @@ struct YouTubeWebView: UIViewRepresentable {
                 self.model.syncWebAudioGuard(expandedActive: self.model.engine.showsExpandedSurface)
                 self.model.refreshSignInState()
                 self.model.refreshSignInStateFromPage()
+            }
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            DispatchQueue.main.async {
+                if webView.url != nil {
+                    webView.reload()
+                } else if let url = URL(string: "https://m.youtube.com") {
+                    webView.load(URLRequest(url: url))
+                }
             }
         }
 

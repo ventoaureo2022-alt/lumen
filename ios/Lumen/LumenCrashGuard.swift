@@ -8,6 +8,8 @@ import UIKit
 /// folds it into `LumenDiag`, so "la app se cierra" can always be explained from Ajustes.
 enum LumenCrashGuard {
     private static let fileName = "lumen_last_crash.txt"
+    private static var previousHandler: (@convention(c) (NSException) -> Void)?
+    private static var isInstalled = false
 
     private static var fileURL: URL? {
         guard let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -19,10 +21,14 @@ enum LumenCrashGuard {
     }
 
     static func install() {
+        guard !isInstalled else { return }
+        isInstalled = true
+        previousHandler = NSGetUncaughtExceptionHandler()
         NSSetUncaughtExceptionHandler { exception in
             var text = "\(Date()) \(exception.name.rawValue): \(exception.reason ?? "sin motivo")\n"
             text += exception.callStackSymbols.prefix(40).joined(separator: "\n")
             LumenCrashGuard.persist(text)
+            LumenCrashGuard.previousHandler?(exception)
         }
     }
 
@@ -42,23 +48,26 @@ enum LumenCrashGuard {
     /// Compact device/OS/screen fingerprint: proves which geometry (Standard vs Display Zoom) is live.
     static func environmentSummary() -> String {
         let screen = UIScreen.main
-        let insets = UIApplication.shared.connectedScenes
+        let keyWindow = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }
-            .first(where: { $0.isKeyWindow })?.safeAreaInsets ?? .zero
+            .first(where: { $0.isKeyWindow })
+        let insetsText: String
+        if let insets = keyWindow?.safeAreaInsets {
+            insetsText = String(format: "%.0f/%.0f/%.0f/%.0f", insets.top, insets.bottom, insets.left, insets.right)
+        } else {
+            insetsText = "no-scene"
+        }
         let memoryMB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024)
         return String(
-            format: "env %@ %@%@ %.0fx%.0f@%.0fx insets=%.0f/%.0f/%.0f/%.0f mem=%lluMB",
+            format: "env %@ %@%@ %.0fx%.0f@%.0fx insets=%@ mem=%lluMB",
             UIDevice.current.model,
             UIDevice.current.systemName,
             UIDevice.current.systemVersion,
             screen.bounds.width,
             screen.bounds.height,
             screen.scale,
-            insets.top,
-            insets.bottom,
-            insets.left,
-            insets.right,
+            insetsText,
             memoryMB
         )
     }

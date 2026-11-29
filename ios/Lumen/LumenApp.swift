@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import AVFoundation
 
 // MARK: - AppDelegate for Strict Orientation Control (Portrait Default, Landscape Fullscreen Only)
 
@@ -34,7 +33,8 @@ final class LumenAppDelegate: NSObject, UIApplicationDelegate {
             guard #available(iOS 16.0, *) else { return }
             let wantsLandscape = mask.contains(.landscape)
             let deviceOrientation = UIDevice.current.orientation
-            let preferLeft = (deviceOrientation == .landscapeLeft)
+            // UIDeviceOrientation.landscapeLeft (home button on the right) == UIInterfaceOrientation.landscapeRight.
+            let preferLeft = (deviceOrientation == .landscapeRight)
             let target: UIInterfaceOrientationMask = wantsLandscape ? (preferLeft ? .landscapeLeft : .landscapeRight) : .portrait
             let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: target)
             scene.requestGeometryUpdate(prefs) { error in
@@ -43,31 +43,16 @@ final class LumenAppDelegate: NSObject, UIApplicationDelegate {
                 let alternate: UIInterfaceOrientationMask = preferLeft ? .landscapeRight : .landscapeLeft
                 scene.requestGeometryUpdate(UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: alternate)) { _ in }
             }
-            LumenDiag.log("geometry → \(target.rawValue)")
+            LumenDiag.log("geometry -> \(target.rawValue)")
         }
     }
 }
 
-// MARK: - Restore Native iOS Left-Edge Swipe Back on All Navigation Stacks
-
-extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
-    open override func viewDidLoad() {
-        super.viewDidLoad()
-        interactivePopGestureRecognizer?.isEnabled = true
-        interactivePopGestureRecognizer?.delegate = self
-    }
-
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        viewControllers.count > 1
-    }
-
-    public func gestureRecognizer(
-        _ gestureRecognizer: UIGestureRecognizer,
-        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-    ) -> Bool {
-        true
-    }
-}
+// MARK: - Navigation Stacks
+//
+// The sheets that use NavigationStack/NavigationView keep UIKit's default interactive-pop gesture:
+// swizzling `UINavigationController.viewDidLoad` through an extension (and accepting every
+// simultaneous gesture) used to interfere with scrolling and sliders, so it was removed.
 
 // MARK: - Main App Entry Point
 

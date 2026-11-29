@@ -109,8 +109,16 @@ enum AdBlockEngine {
 
           // 3. Background visibility protection
           try {
-            Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
-            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+            const realHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+            const realVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+            Object.defineProperty(document, 'hidden', { configurable: true, get: () => {
+              if (window.__lumenConfig.bgAudio || !realHiddenDesc || !realHiddenDesc.get) return false;
+              return realHiddenDesc.get.call(document);
+            } });
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => {
+              if (window.__lumenConfig.bgAudio || !realVisDesc || !realVisDesc.get) return 'visible';
+              return realVisDesc.get.call(document);
+            } });
             document.addEventListener('visibilitychange', e => {
               if (window.__lumenConfig.bgAudio) e.stopImmediatePropagation();
             }, true);
@@ -154,15 +162,50 @@ enum AdBlockEngine {
             if (!url.includes('/youtubei/v1/player') && !url.includes('/youtubei/v1/reel/reel_item_watch')) return resp;
             try {
               const json = await resp.clone().json();
-              emitMetadataFromJSON(json);
-              if (window.__lumenConfig.adBlock && stripAds(json)) {
-                const headers = new Headers(resp.headers);
-                headers.delete('content-length');
-                return new Response(JSON.stringify(json), { status: resp.status, statusText: resp.statusText, headers });
+              const playerObj = (json && json.playerResponse && typeof json.playerResponse === 'object') ? json.playerResponse : json;
+              emitMetadataFromJSON(playerObj);
+              if (window.__lumenConfig.adBlock) {
+                const mutatedPlayer = stripAds(playerObj);
+                const mutatedRoot = (playerObj !== json) ? stripAds(json) : false;
+                if (mutatedPlayer || mutatedRoot) {
+                  const headers = new Headers(resp.headers);
+                  headers.delete('content-length');
+                  return new Response(JSON.stringify(json), { status: resp.status, statusText: resp.statusText, headers });
+                }
               }
             } catch (e) {}
             return resp;
           };
+
+          // Parses 90, 90s, 1m30s, 1h2m3s (YouTube timestamp formats). Returns null when invalid.
+          function parseTimestamp(raw) {
+            const s = String(raw || '').trim();
+            if (!s) return null;
+            if (/^\\d+$/.test(s)) return parseInt(s, 10);
+            const m = s.match(/^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s?)?$/i);
+            if (!m || (!m[1] && !m[2] && !m[3])) return null;
+            return (parseInt(m[1] || '0', 10) * 3600) + (parseInt(m[2] || '0', 10) * 60) + parseInt(m[3] || '0', 10);
+          }
+
+          // Channel id fallback chain when the DOM link only exposes /@handle.
+          function resolveChannelId() {
+            try {
+              const curVid = new URL(location.href).searchParams.get('v');
+              const pr = window.ytInitialPlayerResponse;
+              const vd = pr && pr.videoDetails;
+              if (vd && vd.channelId && /^UC/.test(vd.channelId) && (!curVid || vd.videoId === curVid)) return vd.channelId;
+              const idata = window.ytInitialData;
+              const ext = idata && idata.metadata && idata.metadata.channelMetadataRenderer && idata.metadata.channelMetadataRenderer.externalId;
+              if (ext && /^UC/.test(ext)) return ext;
+              const mt = document.querySelector('meta[itemprop="channelId"], meta[itemprop="identifier"]');
+              const mc = mt && mt.getAttribute('content');
+              if (mc && /^UC[a-zA-Z0-9_-]+$/.test(mc)) return mc;
+              const canon = document.querySelector('link[rel="canonical"]');
+              const cm = canon && (canon.getAttribute('href') || '').match(/\\/channel\\/(UC[a-zA-Z0-9_-]+)/);
+              if (cm) return cm[1];
+            } catch (e) {}
+            return '';
+          }
 
           function extractWatchPageMetadata(vid) {
             try {
@@ -183,6 +226,7 @@ enum AdBlockEngine {
                 const handleMatch = href.match(/\\/(@[a-zA-Z0-9._-]+)/);
                 if (handleMatch) channelHandle = handleMatch[1];
               }
+              if (!channelId) channelId = resolveChannelId();
               send({
                 type: 'videoMetadata',
                 videoId: vid,
@@ -488,6 +532,8 @@ enum AdBlockEngine {
               // YouTube renames its Shorts renderers between releases, so try the known set and fall
               // back to whatever <video> is in the viewport instead of silently doing nothing.
               let slides = [...document.querySelectorAll('.ytShortsCarouselCarouselItem, ytm-reel-video-renderer, ytd-reel-video-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model')];
+              // Nested renderers would duplicate slides: keep only the innermost ones.
+              slides = slides.filter(function(s) { return !slides.some(function(o) { return o !== s && s.contains(o); }); });
               if (!slides.length) {
                 slides = [...document.querySelectorAll('video')].map(function(v) {
                   return v.closest('ytm-reel-video-renderer, ytd-reel-video-renderer, ytm-reel-item-renderer, ytm-shorts-lockup-view-model') || v.parentElement || v;
@@ -520,8 +566,12 @@ enum AdBlockEngine {
                     if (!vid.paused) vid.pause();
                     vid.preload = 'none';
                   } catch (e) {}
-                } else if (delta === 1) {
-                  try { vid.preload = 'auto'; } catch (e) {}
+                } else {
+                  // Neighbour slides (delta +-1) must never sound: pause and only preload.
+                  try {
+                    if (!vid.paused) vid.pause();
+                    vid.preload = delta === 1 ? 'auto' : 'metadata';
+                  } catch (e) {}
                 }
               });
             } catch (e) {}
@@ -697,8 +747,8 @@ enum AdBlockEngine {
                   const vId = u.searchParams.get('v');
                   const curVid = new URL(location.href).searchParams.get('v');
                   if (tStr && (!vId || vId === curVid)) {
-                    const sec = parseInt(tStr.replace(/s$/i, ''), 10);
-                    if (!isNaN(sec)) {
+                    const sec = parseTimestamp(tStr);
+                    if (sec !== null) {
                       e.preventDefault();
                       e.stopPropagation();
                       send({ type: 'seek', seconds: sec });
@@ -712,9 +762,13 @@ enum AdBlockEngine {
             // Local Subscribe fallback when tapping YouTube's Subscribe button
             const subBtn = target.closest('ytm-subscribe-button-renderer button, [aria-label*="Suscrib"], [aria-label*="Subscrib"]');
             if (subBtn) {
-              const ownerLink = document.querySelector('ytm-slim-owner-renderer a[href*="/channel/"], ytm-slim-owner-renderer a[href*="/@"], a[href^="/channel/UC"], a[href^="/@"]');
-              const ownerNameEl = document.querySelector('ytm-slim-owner-renderer .slim-owner-channel-name, ytm-slim-owner-renderer h3, .channel-header-title');
-              const avatarEl = document.querySelector('ytm-slim-owner-renderer img, .slim-owner-profile-icon img');
+              const scope = subBtn.closest('ytm-slim-owner-renderer, ytm-c4-tabbed-header-renderer, ytm-page-header-renderer, ytm-slim-video-information-renderer');
+              const pick = function(scoped, global) {
+                return (scope && scope.querySelector(scoped)) || (global ? document.querySelector(global) : null);
+              };
+              const ownerLink = pick('a[href*="/channel/"], a[href*="/@"]', 'ytm-slim-owner-renderer a[href*="/channel/"], ytm-slim-owner-renderer a[href*="/@"]');
+              const ownerNameEl = pick('.slim-owner-channel-name, h3, h1, .channel-header-title', 'ytm-slim-owner-renderer .slim-owner-channel-name, ytm-slim-owner-renderer h3, .channel-header-title');
+              const avatarEl = pick('img', 'ytm-slim-owner-renderer img, .slim-owner-profile-icon img');
               let channelId = '';
               let channelHandle = '';
               if (ownerLink) {
@@ -724,6 +778,7 @@ enum AdBlockEngine {
                 const hm = href.match(/\\/(@[a-zA-Z0-9._-]+)/);
                 if (hm) channelHandle = hm[1];
               }
+              if (!channelId) channelId = resolveChannelId();
               const channelName = ownerNameEl ? (ownerNameEl.textContent || '').trim() : '';
               if (channelName) {
                 e.preventDefault();

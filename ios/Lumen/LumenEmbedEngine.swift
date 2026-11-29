@@ -58,8 +58,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     var onReady: ((String) -> Void)?
     var onStateChanged: ((LumenEmbedState, String) -> Void)?
     var onTelemetry: ((Double, Double, Double, LumenEmbedState, String, [String], String, String, String) -> Void)?
-    /// Kept for source compatibility; the switch publishes onQualityReport instead (no duplicates).
-    var onQualityChanged: ((String, [String], Int) -> Void)?
     var onQualityReport: ((LumenQualityReport) -> Void)?
     var onPiPStateChanged: ((String, Bool) -> Void)?
     var onPiPFailed: ((String) -> Void)?
@@ -73,7 +71,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
 
     private var isContentBlockerReady = false
     private var isPlayerBootstrapped = false
-    private var isFallbackWatchMode = false
     private var triedStandardHostForVideo: String = ""
     private var activeVideoId: String = ""
     private var pendingLoadRequest: (videoId: String, startSeconds: Double, quality: LumenQuality, rate: Double)?
@@ -193,7 +190,7 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         activeVideoId = cleanId
 
         // Fast path: reuse live YT.Player instance inside the immortal WKWebView (zero reload!)
-        if isPlayerBootstrapped && !isFallbackWatchMode && !forceReloadHost {
+        if isPlayerBootstrapped && !forceReloadHost {
             let startStr = String(format: "%.2f", max(0, startSeconds))
             let rateStr = String(format: "%.2f", min(2.0, max(0.25, playbackRate)))
             let js = "window.__lumenLoadVideo && window.__lumenLoadVideo('\(cleanId)', \(startStr), '\(preferredQuality.ytToken)', \(preferredQuality.targetHeight), \(rateStr));"
@@ -203,7 +200,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
 
         // Initial bootstrap or recovery reload via direct URLRequest with real HTTPS Referer
         isPlayerBootstrapped = false
-        isFallbackWatchMode = false
         if let req = LumenEmbedConfig.makeEmbedRequest(videoId: cleanId, startSeconds: startSeconds, muted: false) {
             isPageLoadInFlight = true
             webView.load(req)
@@ -226,21 +222,13 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     }
 
     func playVideo() {
-        if isFallbackWatchMode {
-            evaluate("document.querySelector('video')?.play().catch(()=>{});")
-        } else {
-            evaluate("window.__lumenPlay && window.__lumenPlay();")
-        }
+        evaluate("window.__lumenPlay && window.__lumenPlay();")
     }
 
     func pauseVideo() {
         shouldAutoplay = false
         autoplayRetryTask?.cancel()
-        if isFallbackWatchMode {
-            evaluate("document.querySelectorAll('video,audio').forEach(m=>{try{m.pause();}catch(e){}});")
-        } else {
-            evaluate("window.__lumenPause && window.__lumenPause();")
-        }
+        evaluate("window.__lumenPause && window.__lumenPause();")
     }
 
     /// Immediate dual-layer silence for PiP 'X' close & stop: pauses BOTH YT.Player and raw <video> elements.
@@ -255,12 +243,8 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
 
     func seekTo(_ seconds: Double, allowSeekAhead: Bool = true) {
         let clamped = max(0, seconds.isFinite ? seconds : 0)
-        if isFallbackWatchMode {
-            evaluate("var v=document.querySelector('video'); if(v){v.currentTime=\(String(format: "%.2f", clamped));}")
-        } else {
-            let ahead = allowSeekAhead ? "true" : "false"
-            evaluate("window.__lumenSeekTo && window.__lumenSeekTo(\(String(format: "%.2f", clamped)), \(ahead));")
-        }
+        let ahead = allowSeekAhead ? "true" : "false"
+        evaluate("window.__lumenSeekTo && window.__lumenSeekTo(\(String(format: "%.2f", clamped)), \(ahead));")
     }
 
     /// Non-destructive recovery. Returns 'already-playing' | 'resumed' | 'reloaded-seek' |
@@ -273,14 +257,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
             DispatchQueue.main.async { [weak self] in
                 self?.recoverFromBuffering(at: clamped, completion: cb)
             }
-            return
-        }
-        if isFallbackWatchMode {
-            webView.evaluateJavaScript(
-                "(function(){var v=document.querySelector('video');if(!v){return 'unreachable';}" +
-                "if(v.paused){v.currentTime=\(sec);v.play().catch(function(){});return 'resumed';}" +
-                "return 'already-playing';})()"
-            ) { result, _ in cb?((result as? String) ?? "unknown") }
             return
         }
         webView.evaluateJavaScript(
@@ -307,13 +283,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
             }
             return
         }
-        if isFallbackWatchMode {
-            webView.evaluateJavaScript(
-                "(function(){var v=document.querySelector('video');if(!v){return 'unreachable';}" +
-                "try{v.currentTime=\(sec);}catch(e){}v.play().catch(function(){});return 'nudged';})()"
-            ) { result, _ in cb?((result as? String) ?? "unknown") }
-            return
-        }
         webView.evaluateJavaScript(
             "window.__lumenNudgePlayback ? window.__lumenNudgePlayback(\(sec)) : 'no-bridge';"
         ) { result, error in
@@ -331,50 +300,25 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
 
     func setPlaybackRate(_ rate: Double) {
         let clamped = min(2.0, max(0.25, rate))
-        if isFallbackWatchMode {
-            evaluate("var v=document.querySelector('video'); if(v){v.playbackRate=\(String(format: "%.2f", clamped));}")
-        } else {
-            evaluate("window.__lumenSetPlaybackRate && window.__lumenSetPlaybackRate(\(String(format: "%.2f", clamped)));")
-        }
+        evaluate("window.__lumenSetPlaybackRate && window.__lumenSetPlaybackRate(\(String(format: "%.2f", clamped)));")
     }
 
     func setAspectFill(_ fill: Bool) {
-        if isFallbackWatchMode {
-            evaluate("document.documentElement.classList.toggle('lumen-aspect-fill', \(fill ? "true" : "false"));")
-        } else {
-            evaluate("window.__lumenSetAspectFill && window.__lumenSetAspectFill(\(fill ? "true" : "false"));")
-        }
+        evaluate("window.__lumenSetAspectFill && window.__lumenSetAspectFill(\(fill ? "true" : "false"));")
     }
 
     func enterPictureInPicture() {
-        if isFallbackWatchMode {
-            evaluate("var v=document.querySelector('video'); if(v && v.webkitSetPresentationMode){v.webkitSetPresentationMode('picture-in-picture');}")
-        } else {
-            evaluate("window.__lumenEnterPiP && window.__lumenEnterPiP();")
-        }
+        evaluate("window.__lumenEnterPiP && window.__lumenEnterPiP();")
     }
 
     func exitPictureInPicture() {
-        if isFallbackWatchMode {
-            evaluate("var v=document.querySelector('video'); if(v && v.webkitSetPresentationMode){v.webkitSetPresentationMode('inline');}")
-        } else {
-            evaluate("window.__lumenExitPiP && window.__lumenExitPiP();")
-        }
+        evaluate("window.__lumenExitPiP && window.__lumenExitPiP();")
     }
 
     /// Asks the page for PiP at the exact moment the app leaves the foreground. WebKit honours this
     /// only together with iOS automatic PiP; the verdict (and the real presentation mode) is what
     /// gets logged, so a refusal is visible instead of being guessed.
     func tryBackgroundPiP(completion: ((String) -> Void)? = nil) {
-        if isFallbackWatchMode {
-            evaluate("var v=document.querySelector('video'); if(v && v.webkitSetPresentationMode){v.webkitSetPresentationMode('picture-in-picture');}")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-                self?.readPresentationMode(after: 0) { mode in
-                    completion?("mode=\(mode ?? "-")")
-                }
-            }
-            return
-        }
         webView.evaluateJavaScript(
             "window.__lumenTryBackgroundPiP ? window.__lumenTryBackgroundPiP() : 'no-bridge';"
         ) { [weak self] result, _ in
@@ -422,8 +366,11 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     func stopAndClear() {
         shouldAutoplay = false
         autoplayRetryTask?.cancel()
-        pauseImmediate()
+        pendingLoadRequest = nil
+        isPageLoadInFlight = false
         activeVideoId = ""
+        evaluate("window.__lumenStopped = true;")
+        pauseImmediate()
     }
 
     private func evaluate(_ js: String) {
@@ -499,6 +446,8 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
                 self.onStateChanged?(state, vid)
 
             case "timeUpdate":
+                // After stopAndClear no video is active: late telemetry must not touch the clock.
+                if self.activeVideoId.isEmpty { break }
                 let currentTime = Self.doubleValue(body["currentTime"])
                 let duration = Self.doubleValue(body["duration"])
                 let buffered = Self.doubleValue(body["bufferedFraction"])
@@ -638,35 +587,6 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isPageLoadInFlight = false
         LumenDiag.log("didFinish \(webView.url?.absoluteString ?? "-")")
-        guard isFallbackWatchMode else { return }
-        // In fallback mode for embed-disabled videos, kick off telemetry polling & playback
-        let fallbackJS = """
-        (function() {
-          if (window.__lumenFallbackPoller) return;
-          window.__lumenFallbackPoller = setInterval(function() {
-            var v = document.querySelector('video');
-            if (!v) return;
-            var st = v.paused ? 2 : (v.readyState < 3 ? 3 : 1);
-            try {
-              window.webkit.messageHandlers.lumenEmbedBridge.postMessage({
-                type: 'timeUpdate',
-                currentTime: isFinite(v.currentTime) ? v.currentTime : 0,
-                duration: isFinite(v.duration) ? v.duration : 0,
-                bufferedFraction: 0,
-                state: st,
-                quality: v.videoHeight >= 900 ? 'hd1080' : (v.videoHeight >= 600 ? 'hd720' : (v.videoHeight >= 420 ? 'large' : 'medium')),
-                availableQualities: ['hd1080', 'hd720', 'large', 'medium'],
-                title: document.title.replace(/ - YouTube$/i, ''),
-                author: '',
-                videoId: '\(activeVideoId)'
-              });
-            } catch (e) {}
-          }, 300);
-          var v = document.querySelector('video');
-          if (v) v.play().catch(function(){});
-        })();
-        """
-        evaluate(fallbackJS)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

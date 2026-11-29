@@ -158,10 +158,13 @@ final class LumenPlaybackEngine: ObservableObject {
     private var lastConfirmedTime: Double = 0
     private var recoveryAttempts: Int = 0
     private var isRestoringFromPiP: Bool = false
+    private var pipForegroundReturnUntil: Date = .distantPast
     private var sponsorSegments: [LumenSponsorSegment] = []
-    private var skippedSponsorStarts: Set<Int> = []
+    private var skippedSponsorKeys: Set<String> = []
     private var sponsorTask: Task<Void, Never>?
     private var chapterTask: Task<Void, Never>?
+    private var advanceTask: Task<Void, Never>?
+    private var metadataTask: Task<Void, Never>?
     private var nowPlayingArtwork: MPMediaItemArtwork?
     private var lastNowPlayingSync: Date = .distantPast
     private var lastHistoryRecordTime: Double = -10
@@ -188,10 +191,8 @@ final class LumenPlaybackEngine: ObservableObject {
     private var pipTransitionUntil: Date = .distantPast
     private var lastAutoPiPAttemptAt: Date = .distantPast
     private var isSpeedBoostHeld: Bool = false
-
-    // In-page gesture scrub bookkeeping (horizontal drag = scrubbing)
-    private var scrubBaseTime: Double = 0
-    private var scrubPreviewTime: Double?
+    /// Last presentation mode reported by the page (dedupes repeated pipState events).
+    private var lastPiPEventMode: String = ""
     private var lastQualityMissKey: String = ""
 
     // Bootstrap & autoplay supervision: never leave the user staring at an endless black spinner.
@@ -228,7 +229,6 @@ final class LumenPlaybackEngine: ObservableObject {
         // callbacks are wired lazily with the engine
         setupRemoteCommands()
         installLifecycleObservers()
-        startWatchdogTimer()
     }
 
     deinit {
@@ -237,6 +237,8 @@ final class LumenPlaybackEngine: ObservableObject {
         watchdogTimer?.invalidate()
         sponsorTask?.cancel()
         chapterTask?.cancel()
+        advanceTask?.cancel()
+        metadataTask?.cancel()
         backgroundAudioKeepAliveTimer?.invalidate()
         // Never touch UIApplication from a nonisolated deinit synchronously.
         let pendingTask = backgroundTaskId
@@ -375,6 +377,17 @@ final class LumenPlaybackEngine: ObservableObject {
         saveCurrentHistory(force: true)
         beginGracefulBackgroundTask()
         guard isVisible, shouldBePlaying, currentVideoId != nil, !isPiPActive else { return }
+        let bgAudio = (UserDefaults.standard.object(forKey: "backgroundAudioEnabled") as? Bool) ?? true
+        if !autoPiPEnabled && !bgAudio {
+            embedEngine.pauseImmediate()
+            isPlaying = false
+            isBuffering = false
+            bufferingSince = nil
+            updateNowPlaying(forcePaused: true)
+            onPlaybackStateChanged?(false)
+            LumenDiag.log("bg paused (bgAudio off, autoPiP off)")
+            return
+        }
         LumenAudioSession.shared.ensureActive()
         attemptAutomaticPiP()
         startBackgroundAudioKeepAlive()
@@ -417,11 +430,24 @@ final class LumenPlaybackEngine: ObservableObject {
         embedEngine.tryBackgroundPiP { [weak self] verdict in
             guard let self = self else { return }
             LumenDiag.log("autoPiP \(verdict)")
-            guard verdict.contains("mode=picture-in-picture") else { return }
-            self.isPiPActive = true
-            self.isRestoringFromPiP = false
-            self.pipTransitionUntil = Date().addingTimeInterval(2.6)
-            if self.mode != .fullscreen { self.mode = .pip }
+            if verdict.contains("mode=picture-in-picture") {
+                self.isPiPActive = true
+                self.isRestoringFromPiP = false
+                self.pipForegroundReturnUntil = .distantPast
+                self.pipTransitionUntil = Date().addingTimeInterval(2.6)
+                if self.mode != .fullscreen { self.mode = .pip }
+                return
+            }
+            let bgAudio = (UserDefaults.standard.object(forKey: "backgroundAudioEnabled") as? Bool) ?? true
+            if self.isInBackground && !self.isPiPActive && !bgAudio {
+                self.embedEngine.pauseImmediate()
+                self.isPlaying = false
+                self.isBuffering = false
+                self.bufferingSince = nil
+                self.updateNowPlaying(forcePaused: true)
+                self.onPlaybackStateChanged?(false)
+                LumenDiag.log("bg paused (bgAudio off, autoPiP refused)")
+            }
         }
     }
 
@@ -437,6 +463,7 @@ final class LumenPlaybackEngine: ObservableObject {
         recoveryAttempts = 0
         if isPiPActive {
             isRestoringFromPiP = true
+            pipForegroundReturnUntil = Date().addingTimeInterval(1.8)
             return
         }
         guard shouldBePlaying, currentVideoId != nil, !isAutoResuming else { return }
@@ -531,6 +558,8 @@ final class LumenPlaybackEngine: ObservableObject {
         LumenDiag.log("hardReload \(vid) @\(Int(target))s in \(String(format: "%.1f", delay))s")
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in
             guard let self = self, !self.isInBackground, self.currentVideoId == vid else { return }
+            self.bootstrappedCurrentVideo = false
+            self.scheduleBootstrapDeadline()
             self.embedEngine.loadVideo(
                 videoId: vid,
                 startSeconds: target,
@@ -603,6 +632,7 @@ final class LumenPlaybackEngine: ObservableObject {
         let resumeSec = startAt ?? LumenLocalStore.shared.resumePosition(for: cleanId) ?? 0
 
         currentVideoId = cleanId
+        startWatchdogTimer()
         currentTitle = title.isEmpty ? "Cargando..." : title
         currentAuthor = author.isEmpty ? "Lumen" : author
         currentChannelId = channelId
@@ -621,9 +651,13 @@ final class LumenPlaybackEngine: ObservableObject {
         lastConfirmedTime = resumeSec
         recoveryAttempts = 0
         lastHistoryRecordTime = -10
-        skippedSponsorStarts.removeAll()
+        skippedSponsorKeys.removeAll()
         sponsorSegments.removeAll()
         chapters.removeAll()
+        sponsorTask?.cancel()
+        chapterTask?.cancel()
+        advanceTask?.cancel()
+        metadataTask?.cancel()
         nowPlayingArtwork = nil
         playbackNotice = nil
         embedBlockedVideoId = nil
@@ -636,8 +670,6 @@ final class LumenPlaybackEngine: ObservableObject {
         foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
         // A new page means a new shield: the first gesture must prove itself again.
         pageGesturesAlive = false
-        scrubBaseTime = 0
-        scrubPreviewTime = nil
 
         clock.currentTime = resumeSec
         clock.duration = 0
@@ -695,7 +727,7 @@ final class LumenPlaybackEngine: ObservableObject {
     // MARK: - Playback Controls (Single Source of Truth via LumenEmbedEngine)
 
     func togglePlayPause() {
-        if isPlaying || shouldBePlaying {
+        if isPlaying || (shouldBePlaying && (isLoading || isBuffering)) {
             pause()
         } else {
             resume()
@@ -782,9 +814,12 @@ final class LumenPlaybackEngine: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        let clamped = max(0, min(seconds, max(clock.duration, seconds)))
+        guard seconds.isFinite else { return }
+        let upper = clock.duration > 0 ? clock.duration : Double.greatestFiniteMagnitude
+        let clamped = max(0, min(seconds, upper))
         clock.currentTime = clamped
         lastConfirmedTime = clamped
+        resumeTargetSecond = clamped
         lastProgressAt = Date()
         embedEngine.seekTo(clamped, allowSeekAhead: true)
         saveCurrentHistory(force: false)
@@ -792,7 +827,7 @@ final class LumenPlaybackEngine: ObservableObject {
     }
 
     func skip(by delta: Double) {
-        let target = max(0, min(clock.currentTime + delta, max(clock.duration, clock.currentTime + delta)))
+        let target = max(0, clock.currentTime + delta)
         seek(to: target)
     }
 
@@ -813,8 +848,12 @@ final class LumenPlaybackEngine: ObservableObject {
         autoPiP: Bool,
         preferredQuality: LumenQuality
     ) {
+        let sponsorWasEnabled = self.sponsorBlockEnabled
         self.sponsorBlockEnabled = sponsorBlock
         self.autoPiPEnabled = autoPiP
+        if sponsorBlock && !sponsorWasEnabled, let vid = currentVideoId {
+            fetchSponsorSegments(videoId: vid)
+        }
         if abs(self.playbackRate - playbackRate) > 0.01 {
             self.playbackRate = playbackRate
             embedEngine.setPlaybackRate(playbackRate)
@@ -880,6 +919,7 @@ final class LumenPlaybackEngine: ObservableObject {
         isBuffering = false
         isPiPActive = false
         isRestoringFromPiP = false
+        pipForegroundReturnUntil = .distantPast
         bufferingSince = nil
         playbackNotice = nil
         embedBlockedVideoId = nil
@@ -891,12 +931,16 @@ final class LumenPlaybackEngine: ObservableObject {
         bootRecoveryCount = 0
         blackFrameRecoveries = 0
         pageGesturesAlive = false
-        scrubBaseTime = 0
-        scrubPreviewTime = nil
-        skippedSponsorStarts.removeAll()
+        skippedSponsorKeys.removeAll()
         sponsorSegments.removeAll()
         chapters.removeAll()
         chapterTask?.cancel()
+        sponsorTask?.cancel()
+        advanceTask?.cancel()
+        metadataTask?.cancel()
+        watchdogTimer?.invalidate()
+        watchdogTimer = nil
+        lastPiPEventMode = ""
         stopBackgroundAudioKeepAlive()
         cancelPlaybackSupervision()
         needsUserPlayTap = false
@@ -960,11 +1004,16 @@ final class LumenPlaybackEngine: ObservableObject {
     func startCompactPiP(fromPageGesture: Bool = false) {
         guard isVisible, currentVideoId != nil else { return }
         if isPiPActive {
-            // Same button toggles PiP off again: real two-way logic, never a decorative glyph.
+            // Same button toggles PiP off again: let onPiPStateChanged drive handlePiPExited
+            // so transition guards, orientation restore and dedupe state stay consistent.
+            isRestoringFromPiP = true
+            pipForegroundReturnUntil = Date().addingTimeInterval(1.8)
             embedEngine.exitPictureInPicture()
-            isPiPActive = false
-            if mode == .pip { mode = .expanded }
             LumenDiag.log("PiP exit requested from HUD")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self = self, self.isPiPActive else { return }
+                self.handlePiPExited(isRestoring: true, videoPaused: !self.isPlaying)
+            }
             return
         }
         piPRequestSource = fromPageGesture ? "gesture" : "button"
@@ -1015,28 +1064,55 @@ final class LumenPlaybackEngine: ObservableObject {
         }
     }
 
+    private func resetFullscreenIfNeededForExpanded() {
+        if mode == .fullscreen {
+            LumenAppDelegate.applyOrientation(.portrait)
+            if isAspectFill {
+                isAspectFill = false
+                embedEngine.setAspectFill(false)
+            }
+        }
+    }
+
     /// Explicit handler for PiP exit. `isRestoring` means the user brought the app back; otherwise the
     /// system tore the PiP window down and audio must keep playing. Only the 'X' close stops playback.
     func handlePiPExited(isRestoring: Bool, videoPaused: Bool = false) {
         isPiPActive = false
         isRestoringFromPiP = false
+        pipForegroundReturnUntil = .distantPast
+        lastPiPEventMode = ""
         pipTransitionUntil = Date().addingTimeInterval(2.6)
 
         if isRestoring {
+            resetFullscreenIfNeededForExpanded()
             mode = .expanded
             onWebPlayerVisibilityChange?(true)
             foregroundGraceUntil = Date().addingTimeInterval(Self.foregroundGraceInterval)
             lastProgressAt = Date()
             bufferingSince = nil
             recoveryAttempts = 0
-            // Nothing is forced in the same runloop as the transition. The old code called playVideo()
-            // (and navigated the browse page) while WebKit was still re-attaching the inline layer,
-            // which is exactly the pause-resume the user saw when coming back from the floating window.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                guard let self = self, !self.isInBackground, !self.isPiPActive else { return }
-                let target = max(self.clock.currentTime, self.lastConfirmedTime)
-                self.embedEngine.recoverFromBuffering(at: target) { outcome in
-                    LumenDiag.log("postPiP resume \(outcome)")
+            if videoPaused {
+                // Either the user paused in PiP before restoring or tapped 'X' shortly after returning:
+                // never force-resume a paused video, and keep native state in sync.
+                if shouldBePlaying {
+                    shouldBePlaying = false
+                    isPlaying = false
+                    isBuffering = false
+                    saveCurrentHistory(force: true)
+                    updateNowPlaying(forcePaused: true)
+                    onPlaybackStateChanged?(false)
+                }
+            } else if shouldBePlaying {
+                // Nothing is forced in the same runloop as the transition. The old code called playVideo()
+                // (and navigated the browse page) while WebKit was still re-attaching the inline layer,
+                // which is exactly the pause-resume the user saw when coming back from the floating window.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self = self, !self.isInBackground, !self.isPiPActive,
+                          self.shouldBePlaying else { return }
+                    let target = max(self.clock.currentTime, self.lastConfirmedTime)
+                    self.embedEngine.recoverFromBuffering(at: target) { outcome in
+                        LumenDiag.log("postPiP resume \(outcome)")
+                    }
                 }
             }
             // The browse page is synced a bit later so its navigation cannot compete with the inline
@@ -1047,9 +1123,10 @@ final class LumenPlaybackEngine: ObservableObject {
                     self.onRequestVideoDetailRoute?(vid)
                 }
             }
-            LumenDiag.log("PiP exited restoring")
+            LumenDiag.log("PiP exited restoring paused=\(videoPaused)")
         } else if !videoPaused {
             // System teardown of the PiP window: keep audio and playback state untouched.
+            resetFullscreenIfNeededForExpanded()
             mode = .expanded
             LumenDiag.log("PiP exited by system (video still playing)")
         } else {
@@ -1063,7 +1140,8 @@ final class LumenPlaybackEngine: ObservableObject {
             updateNowPlaying(forcePaused: true)
             onPiPClosedPauseWebView?()
             onPlaybackStateChanged?(false)
-            if mode == .pip {
+            if mode == .pip || mode == .fullscreen {
+                resetFullscreenIfNeededForExpanded()
                 mode = .expanded
             }
             LumenDiag.log("PiP closed by user (X)")
@@ -1098,20 +1176,6 @@ final class LumenPlaybackEngine: ObservableObject {
         case "doubleTapRight":
             skip(by: 10)
             DispatchQueue.main.async { [weak self] in self?.seekRippleRequest = "+10s" }
-        case "scrub":
-            if scrubBaseTime <= 0 { scrubBaseTime = max(clock.currentTime, 0) }
-            let total = max(clock.duration, 1)
-            let target = max(0, min(total, scrubBaseTime + value * total * 0.75))
-            // Preview only: the scrubber follows the finger, the media keeps playing until release.
-            scrubPreviewTime = target
-            clock.currentTime = target
-        case "scrubEnd":
-            let total = max(clock.duration, 1)
-            let target = max(0, min(total, scrubPreviewTime ?? clock.currentTime))
-            scrubPreviewTime = nil
-            scrubBaseTime = 0
-            seek(to: target)
-            saveCurrentHistory(force: true)
         case "swipeUp":
             enterFullscreen()
         case "swipeDown":
@@ -1155,19 +1219,24 @@ final class LumenPlaybackEngine: ObservableObject {
     // MARK: - Wiring Bidirectional LumenEmbedEngine Callbacks
 
     private func wireEmbedCallbacks(on engine: LumenEmbedEngine) {
-        engine.onReady = { [weak self] _ in
+        engine.onReady = { [weak self] vid in
             guard let self = self else { return }
+            guard self.mode != .hidden, let activeId = self.currentVideoId else { return }
+            guard vid.isEmpty || vid == activeId else { return }
             self.isLoading = false
             self.lastProgressAt = Date()
             self.markPlayerBootstrapped()
             self.scheduleAutoplayProbe()
         }
 
-        engine.onStateChanged = { [weak self] state, _ in
+        engine.onStateChanged = { [weak self] state, vid in
             guard let self = self else { return }
+            guard self.mode != .hidden, let activeId = self.currentVideoId else { return }
+            guard vid.isEmpty || vid == activeId else { return }
             self.embedState = state
             switch state {
             case .playing:
+                self.shouldBePlaying = true
                 self.isLoading = false
                 self.isBuffering = false
                 self.isPlaying = true
@@ -1186,6 +1255,10 @@ final class LumenPlaybackEngine: ObservableObject {
                 }
 
             case .paused:
+                let now = Date()
+                if !self.isLoading && now >= self.pipTransitionUntil && now >= self.foregroundGraceUntil {
+                    self.shouldBePlaying = false
+                }
                 self.isPlaying = false
                 self.isBuffering = false
                 self.bufferingSince = nil
@@ -1210,7 +1283,8 @@ final class LumenPlaybackEngine: ObservableObject {
 
         engine.onTelemetry = { [weak self] currentTime, duration, buffered, state, qualityToken, availTokens, title, author, vid in
             guard let self = self else { return }
-            guard self.currentVideoId == nil || vid.isEmpty || vid == self.currentVideoId else { return }
+            guard self.mode != .hidden, let activeId = self.currentVideoId else { return }
+            guard vid.isEmpty || vid == activeId else { return }
 
             self.embedState = state
             self.needsRepaintAfterAttach = false
@@ -1218,7 +1292,10 @@ final class LumenPlaybackEngine: ObservableObject {
                 self.markPlayerBootstrapped()
                 self.clock.duration = duration
             }
-            if currentTime.isFinite && currentTime >= 0 {
+            let ignoreInitialZero = currentTime < 0.5
+                && self.resumeTargetSecond >= 1.0
+                && (self.isLoading || state == .unstarted || state == .cued || state == .buffering)
+            if currentTime.isFinite && currentTime >= 0 && !ignoreInitialZero {
                 if abs(currentTime - self.lastConfirmedTime) >= 0.15 {
                     self.lastProgressAt = Date()
                     self.bufferingSince = nil
@@ -1248,10 +1325,10 @@ final class LumenPlaybackEngine: ObservableObject {
             // Non-blocking SponsorBlock skip
             if self.sponsorBlockEnabled && state == .playing && !self.sponsorSegments.isEmpty {
                 for seg in self.sponsorSegments {
-                    let key = Int(seg.start)
-                    if !self.skippedSponsorStarts.contains(key),
+                    let key = "\(Int((seg.start * 10).rounded())):\(Int((seg.end * 10).rounded())):\(seg.category)"
+                    if !self.skippedSponsorKeys.contains(key),
                        currentTime >= seg.start && currentTime < seg.end - 0.5 {
-                        self.skippedSponsorStarts.insert(key)
+                        self.skippedSponsorKeys.insert(key)
                         self.seek(to: seg.end)
                         self.onToast?("Patrocinador saltado")
                         break
@@ -1266,21 +1343,26 @@ final class LumenPlaybackEngine: ObservableObject {
         }
 
         engine.onQualityReport = { [weak self] report in
-            self?.applyQualityReport(report)
+            guard let self = self, self.mode != .hidden, self.currentVideoId != nil else { return }
+            self.applyQualityReport(report)
         }
 
         engine.onPiPStateChanged = { [weak self] pipMode, videoPaused in
             guard let self = self else { return }
             if pipMode == "picture-in-picture" {
+                let alreadyInPiP = self.isPiPActive && self.lastPiPEventMode == pipMode
+                self.lastPiPEventMode = pipMode
+                guard !alreadyInPiP else { return }
                 self.isPiPActive = true
                 self.isRestoringFromPiP = false
+                self.pipForegroundReturnUntil = .distantPast
                 self.pipTransitionUntil = Date().addingTimeInterval(2.6)
                 self.foregroundGraceUntil = Date().addingTimeInterval(2.6)
                 if self.mode != .fullscreen {
                     self.mode = .pip
                 }
                 // YouTube's embed pauses the video the moment it enters the floating window; that is
-                // the "PiP pausa el vídeo" the user saw. Resume several times so any late re-pause is
+                // the "PiP pausa el video" the user saw. Resume several times so any late re-pause is
                 // caught and the floating window never stays frozen (which looked like a stutter).
                 for delay in [0.25, 0.9, 1.7] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -1290,11 +1372,12 @@ final class LumenPlaybackEngine: ObservableObject {
                         LumenDiag.log("pip auto-resume \(delay)")
                     }
                 }
-            } else if self.isPiPActive {
-                // System teardown (video not paused) and app restore both mean "keep playing";
-                // only the user 'X' close reports a paused video.
-                let restoring = self.isRestoringFromPiP || !videoPaused
-                self.handlePiPExited(isRestoring: restoring, videoPaused: videoPaused)
+            } else {
+                self.lastPiPEventMode = pipMode
+                if self.isPiPActive {
+                    let restoring = self.isRestoringFromPiP && Date() <= self.pipForegroundReturnUntil
+                    self.handlePiPExited(isRestoring: restoring, videoPaused: videoPaused)
+                }
             }
         }
 
@@ -1309,6 +1392,8 @@ final class LumenPlaybackEngine: ObservableObject {
             } else if code == 5, self.bootRecoveryCount < 1 {
                 self.bootRecoveryCount += 1
                 self.foregroundGraceUntil = Date().addingTimeInterval(6.0)
+                self.bootstrappedCurrentVideo = false
+                self.scheduleBootstrapDeadline()
                 self.embedEngine.loadVideo(
                     videoId: id,
                     startSeconds: max(self.lastConfirmedTime, 0),
@@ -1317,7 +1402,7 @@ final class LumenPlaybackEngine: ObservableObject {
                     forceReloadHost: true
                 )
             } else {
-                self.failPlayback("No se pudo reproducir el vídeo (código \(code))")
+                self.failPlayback("No se pudo reproducir el video (codigo \(code))")
             }
         }
 
@@ -1413,7 +1498,7 @@ final class LumenPlaybackEngine: ObservableObject {
     // MARK: - 2.5-Second Buffering / Stall Watchdog
 
     private func startWatchdogTimer() {
-        watchdogTimer?.invalidate()
+        guard watchdogTimer == nil else { return }
         watchdogTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.runWatchdogTick()
         }
@@ -1456,6 +1541,8 @@ final class LumenPlaybackEngine: ObservableObject {
         } else if recoveryAttempts == 3 {
             // Soft reload at exact saved second without tearing down views
             foregroundGraceUntil = now.addingTimeInterval(5.0)
+            bootstrappedCurrentVideo = false
+            scheduleBootstrapDeadline()
             embedEngine.loadVideo(
                 videoId: vid,
                 startSeconds: lastConfirmedTime,
@@ -1463,6 +1550,8 @@ final class LumenPlaybackEngine: ObservableObject {
                 playbackRate: playbackRate,
                 forceReloadHost: true
             )
+        } else {
+            failPlayback("No se pudo recuperar la reproduccion. Pulsa reintentar.")
         }
     }
 
@@ -1512,6 +1601,7 @@ final class LumenPlaybackEngine: ObservableObject {
     /// Plays the queue's next item, otherwise autoplays the related video for the one that ended.
     /// Works in PiP too: the embed keeps its player (`loadVideoById`) so the floating window stays.
     private func advanceQueue() {
+        advanceTask?.cancel()
         if let next = LumenLocalStore.shared.dequeueNext() {
             LumenDiag.log("queue next \(next.videoId)")
             onToast?("Siguiente de la cola")
@@ -1519,13 +1609,14 @@ final class LumenPlaybackEngine: ObservableObject {
             return
         }
         guard let endedId = currentVideoId else { return }
-        Task { [weak self] in
+        advanceTask = Task { [weak self] in
             guard let next = await LumenNextVideoClient.fetchNext(videoId: endedId) else { return }
+            guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self = self,
                       self.currentVideoId == endedId,
                       self.mode != .hidden,
-                      !self.isInBackground else { return }
+                      (!self.isInBackground || self.isPiPActive) else { return }
                 LumenDiag.log("autoplay next \(next.videoId)")
                 self.onToast?("Reproduciendo el siguiente")
                 self.openVideo(videoId: next.videoId, title: next.title)
@@ -1534,10 +1625,12 @@ final class LumenPlaybackEngine: ObservableObject {
     }
 
     private func fetchArtworkAndMetadata(videoId: String) {
-        Task { [weak self] in
+        metadataTask?.cancel()
+        metadataTask = Task { [weak self] in
             // 1. Fetch thumbnail for Lock Screen Now Playing
             if let thumbURL = URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"),
                let (data, _) = try? await URLSession.shared.data(from: thumbURL),
+               !Task.isCancelled,
                let img = UIImage(data: data) {
                 let artwork = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
                 await MainActor.run { [weak self] in
@@ -1547,9 +1640,12 @@ final class LumenPlaybackEngine: ObservableObject {
                 }
             }
 
+            guard !Task.isCancelled else { return }
+
             // 2. Fetch fast oEmbed title & author (works 100% without Google login!)
             if let oembedURL = URL(string: "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=\(videoId)&format=json"),
                let (data, _) = try? await URLSession.shared.data(from: oembedURL),
+               !Task.isCancelled,
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 let title = (obj["title"] as? String) ?? ""
                 let author = (obj["author_name"] as? String) ?? ""

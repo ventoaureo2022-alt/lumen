@@ -30,10 +30,6 @@ struct LumenSubscription: Codable, Identifiable, Equatable {
     var channelHandle: String
     var avatarURLString: String
     var subscribedAt: Date
-
-    var avatarURL: URL? {
-        avatarURLString.isEmpty ? nil : URL(string: avatarURLString)
-    }
 }
 
 struct LumenRSSVideo: Identifiable, Equatable {
@@ -81,9 +77,28 @@ final class LumenLocalStore: ObservableObject {
     @Published private(set) var isRefreshingFeed: Bool = false
 
     private let maxHistoryItems = 250
+    private let maxFeedChannels = 50
+    private let maxFeedVideos = 150
     private let fileURL: URL
     private let ioQueue = DispatchQueue(label: "com.lumen.localstore.io", qos: .utility)
     private var lastPersistDate: Date = .distantPast
+    private var feedRefreshGeneration: UInt64 = 0
+    private var feedRefreshTask: Task<Void, Never>?
+
+    private func runOnMain(_ work: @escaping () -> Void) {
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    private func runSyncOnMain<T>(_ work: () -> T) -> T {
+        if Thread.isMainThread {
+            return work()
+        }
+        return DispatchQueue.main.sync(execute: work)
+    }
 
     private init() {
         let baseDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -111,7 +126,7 @@ final class LumenLocalStore: ObservableObject {
         let safePos = position.isFinite ? max(0, position) : 0
         let safeDur = duration.isFinite ? max(0, duration) : 0
 
-        DispatchQueue.main.async {
+        runOnMain {
             if let idx = self.history.firstIndex(where: { $0.videoId == cleanId }) {
                 var existing = self.history.remove(at: idx)
                 if !title.isEmpty && title != "Cargando..." { existing.title = title }
@@ -124,7 +139,7 @@ final class LumenLocalStore: ObservableObject {
             } else {
                 let entry = LumenHistoryItem(
                     videoId: cleanId,
-                    title: title.isEmpty ? "Vídeo" : title,
+                    title: title.isEmpty ? "Video" : title,
                     channelName: channelName.isEmpty ? "Lumen" : channelName,
                     channelId: channelId,
                     lastPosition: safePos,
@@ -148,24 +163,26 @@ final class LumenLocalStore: ObservableObject {
 
     /// Returns exact saved playback position if the video was partially watched (5s .. 93% of duration).
     func resumePosition(for videoId: String) -> Double? {
-        let cleanId = LumenEmbedConfig.sanitizeVideoId(videoId)
-        guard let item = history.first(where: { $0.videoId == cleanId }) else { return nil }
-        guard item.lastPosition >= 5.0 else { return nil }
-        if item.duration > 30 && item.lastPosition >= item.duration * 0.93 {
-            return nil
+        runSyncOnMain {
+            let cleanId = LumenEmbedConfig.sanitizeVideoId(videoId)
+            guard let item = history.first(where: { $0.videoId == cleanId }) else { return nil }
+            guard item.lastPosition >= 5.0 else { return nil }
+            if item.duration > 30 && item.lastPosition >= item.duration * 0.93 {
+                return nil
+            }
+            return item.lastPosition
         }
-        return item.lastPosition
     }
 
     func removeHistoryItem(videoId: String) {
-        DispatchQueue.main.async {
+        runOnMain {
             self.history.removeAll { $0.videoId == videoId }
             self.persistToDisk()
         }
     }
 
     func clearHistory() {
-        DispatchQueue.main.async {
+        runOnMain {
             self.history.removeAll()
             self.persistToDisk()
         }
@@ -178,12 +195,12 @@ final class LumenLocalStore: ObservableObject {
         guard !cleanId.isEmpty else { return }
         let item = LumenQueueItem(
             videoId: cleanId,
-            title: title.isEmpty ? "Vídeo" : title,
+            title: title.isEmpty ? "Video" : title,
             channelName: channelName.isEmpty ? "Lumen" : channelName,
             channelId: channelId,
             addedAt: Date()
         )
-        DispatchQueue.main.async {
+        runOnMain {
             // De-duplicate: a video already queued is not appended twice.
             if !self.queue.contains(where: { $0.videoId == cleanId }) {
                 self.queue.append(item)
@@ -193,37 +210,44 @@ final class LumenLocalStore: ObservableObject {
     }
 
     func removeFromQueue(videoId: String) {
-        DispatchQueue.main.async {
+        runOnMain {
             self.queue.removeAll { $0.videoId == videoId }
             self.persistToDisk()
         }
     }
 
     func clearQueue() {
-        DispatchQueue.main.async {
+        runOnMain {
             self.queue.removeAll()
             self.persistToDisk()
         }
     }
 
-    /// Pops the next item (FIFO) and persists. Must be called on the main thread.
+    /// Pops the next item (FIFO) and persists. Safe from any thread; mutates on main.
     func dequeueNext() -> LumenQueueItem? {
-        guard !queue.isEmpty else { return nil }
-        let item = queue.removeFirst()
-        persistToDisk()
-        return item
+        runSyncOnMain {
+            guard !queue.isEmpty else { return nil }
+            let item = queue.removeFirst()
+            persistToDisk()
+            return item
+        }
     }
 
     // MARK: - Local Subscriptions (Works Without Google Login)
 
     func isSubscribed(channelId: String, channelName: String = "") -> Bool {
-        let trimmedId = channelId.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedId.isEmpty {
-            return subscriptions.contains { $0.channelId == trimmedId }
+        runSyncOnMain {
+            let trimmedId = channelId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedId.isEmpty {
+                return subscriptions.contains { $0.channelId == trimmedId }
+            }
+            let trimmedName = channelName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !trimmedName.isEmpty else { return false }
+            let localId = "local:\(trimmedName)"
+            return subscriptions.contains {
+                $0.channelId == localId || $0.channelName.lowercased() == trimmedName
+            }
         }
-        let trimmedName = channelName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmedName.isEmpty else { return false }
-        return subscriptions.contains { $0.channelName.lowercased() == trimmedName }
     }
 
     @discardableResult
@@ -233,36 +257,53 @@ final class LumenLocalStore: ObservableObject {
         channelHandle: String = "",
         avatarURLString: String = ""
     ) -> Bool {
-        let cleanName = channelName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effectiveId = channelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "local:\(cleanName.lowercased())"
-            : channelId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !effectiveId.isEmpty && !cleanName.isEmpty else { return false }
+        runSyncOnMain {
+            let trimmedId = channelId.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanName = channelName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowerName = cleanName.lowercased()
+            let hasExplicitId = !trimmedId.isEmpty
+            let effectiveId = hasExplicitId ? trimmedId : "local:\(lowerName)"
+            guard !effectiveId.isEmpty && !cleanName.isEmpty else { return false }
 
-        if let idx = subscriptions.firstIndex(where: { $0.channelId == effectiveId || (!cleanName.isEmpty && $0.channelName.lowercased() == cleanName.lowercased()) }) {
-            subscriptions.remove(at: idx)
-            subscriptionFeed.removeAll { $0.channelId == effectiveId }
-            persistToDisk()
-            return false
-        } else {
-            let sub = LumenSubscription(
-                channelId: effectiveId,
-                channelName: cleanName,
-                channelHandle: channelHandle,
-                avatarURLString: avatarURLString,
-                subscribedAt: Date()
-            )
-            subscriptions.insert(sub, at: 0)
-            persistToDisk()
-            if effectiveId.hasPrefix("UC") {
-                refreshSubscriptionFeed()
+            let matchIndex: Int?
+            if hasExplicitId {
+                matchIndex = subscriptions.firstIndex { $0.channelId == trimmedId }
+            } else {
+                matchIndex = subscriptions.firstIndex {
+                    $0.channelId == effectiveId || $0.channelName.lowercased() == lowerName
+                }
             }
-            return true
+
+            if let idx = matchIndex {
+                let removed = subscriptions.remove(at: idx)
+                subscriptionFeed.removeAll { $0.channelId == removed.channelId }
+                persistToDisk()
+                return false
+            } else {
+                if hasExplicitId {
+                    // Upgrade any previous name-only local entry for the same channel name.
+                    let legacyLocalId = "local:\(lowerName)"
+                    subscriptions.removeAll { $0.channelId == legacyLocalId }
+                }
+                let sub = LumenSubscription(
+                    channelId: effectiveId,
+                    channelName: cleanName,
+                    channelHandle: channelHandle,
+                    avatarURLString: avatarURLString,
+                    subscribedAt: Date()
+                )
+                subscriptions.insert(sub, at: 0)
+                persistToDisk()
+                if effectiveId.hasPrefix("UC") {
+                    refreshSubscriptionFeed()
+                }
+                return true
+            }
         }
     }
 
     func unsubscribe(channelId: String) {
-        DispatchQueue.main.async {
+        runOnMain {
             self.subscriptions.removeAll { $0.channelId == channelId }
             self.subscriptionFeed.removeAll { $0.channelId == channelId }
             self.persistToDisk()
@@ -272,33 +313,60 @@ final class LumenLocalStore: ObservableObject {
     // MARK: - Free Public YouTube RSS Feed Aggregator (Zero API Keys / Zero OAuth Cookies)
 
     func refreshSubscriptionFeed() {
-        let ucChannels = subscriptions.filter { $0.channelId.hasPrefix("UC") }
-        guard !ucChannels.isEmpty else {
-            DispatchQueue.main.async {
+        runOnMain {
+            self.feedRefreshTask?.cancel()
+            self.feedRefreshGeneration &+= 1
+            let generation = self.feedRefreshGeneration
+
+            let ucChannels = self.subscriptions.filter { $0.channelId.hasPrefix("UC") }
+            guard !ucChannels.isEmpty else {
                 self.subscriptionFeed = []
                 self.isRefreshingFeed = false
+                self.feedRefreshTask = nil
+                return
             }
-            return
-        }
 
-        DispatchQueue.main.async { self.isRefreshingFeed = true }
+            self.isRefreshingFeed = true
+            let channelsToFetch = Array(ucChannels.prefix(self.maxFeedChannels))
+            let maxVideos = self.maxFeedVideos
 
-        Task {
-            var collected: [LumenRSSVideo] = []
-            await withTaskGroup(of: [LumenRSSVideo].self) { group in
-                for sub in ucChannels.prefix(25) {
-                    group.addTask {
-                        await Self.fetchChannelRSS(channelId: sub.channelId, fallbackName: sub.channelName)
+            self.feedRefreshTask = Task { [weak self] in
+                var collected: [LumenRSSVideo] = []
+                let maxConcurrent = 8
+                await withTaskGroup(of: [LumenRSSVideo].self) { group in
+                    var nextIndex = 0
+                    let initialCount = min(maxConcurrent, channelsToFetch.count)
+                    while nextIndex < initialCount {
+                        let sub = channelsToFetch[nextIndex]
+                        nextIndex += 1
+                        group.addTask {
+                            await Self.fetchChannelRSS(channelId: sub.channelId, fallbackName: sub.channelName)
+                        }
+                    }
+                    for await batch in group {
+                        if Task.isCancelled { break }
+                        collected.append(contentsOf: batch)
+                        if nextIndex < channelsToFetch.count {
+                            let sub = channelsToFetch[nextIndex]
+                            nextIndex += 1
+                            group.addTask {
+                                await Self.fetchChannelRSS(channelId: sub.channelId, fallbackName: sub.channelName)
+                            }
+                        }
                     }
                 }
-                for await batch in group {
-                    collected.append(contentsOf: batch)
+                guard !Task.isCancelled else { return }
+                let sorted = collected.sorted { $0.publishedAt > $1.publishedAt }
+                await MainActor.run {
+                    guard let self = self, !Task.isCancelled, self.feedRefreshGeneration == generation else {
+                        return
+                    }
+                    let activeIds = Set(self.subscriptions.map { $0.channelId })
+                    let filtered = sorted.filter { activeIds.contains($0.channelId) }
+                    self.subscriptionFeed = Array(filtered.prefix(maxVideos))
+                    self.isRefreshingFeed = false
+                    self.feedRefreshTask = nil
                 }
-            }
-            let sorted = collected.sorted { $0.publishedAt > $1.publishedAt }
-            await MainActor.run {
-                self.subscriptionFeed = Array(sorted.prefix(80))
-                self.isRefreshingFeed = false
             }
         }
     }
@@ -434,10 +502,10 @@ private final class LumenYouTubeRSSParser: NSObject, XMLParserDelegate {
             if !entryVideoId.isEmpty {
                 let date = Self.isoFormatter.date(from: entryPublished)
                     ?? Self.isoFallbackFormatter.date(from: entryPublished)
-                    ?? Date()
+                    ?? .distantPast
                 videos.append(LumenRSSVideo(
                     videoId: entryVideoId,
-                    title: entryTitle.isEmpty ? "Vídeo" : entryTitle,
+                    title: entryTitle.isEmpty ? "Video" : entryTitle,
                     channelName: entryAuthor.isEmpty ? fallbackChannelName : entryAuthor,
                     channelId: channelId,
                     publishedAt: date

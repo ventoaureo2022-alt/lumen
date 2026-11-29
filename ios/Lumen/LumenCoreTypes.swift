@@ -179,10 +179,12 @@ enum LumenEmbedConfig {
           let desiredRate = \(rateStr);
           let desiredMuted = \(initialMuted ? "true" : "false");
           let activeVideoId = '';
+          let pendingVideoId = '';
           let playerBound = false;
           let boundVideo = null;
           let qualityNudgeTimer = null;
           let lastDiag = '';
+          let lastPiPMode = '';
 
           function post(payload) {
             try {
@@ -190,6 +192,13 @@ enum LumenEmbedConfig {
                 window.webkit.messageHandlers.lumenEmbedBridge.postMessage(payload);
               }
             } catch (e) {}
+          }
+
+          function emitPiPState(mode, paused) {
+            const normalized = mode || 'inline';
+            if (normalized === lastPiPMode) return;
+            lastPiPMode = normalized;
+            post({ type: 'pipState', mode: normalized, paused: Boolean(paused) });
           }
 
           function persistQualityPref(height) {
@@ -417,6 +426,7 @@ enum LumenEmbedConfig {
           }
 
           function emitQualitySnapshot() {
+            if (window.__lumenStopped) return;
             const mp = getPlayer();
             if (!mp) return;
             try {
@@ -490,14 +500,14 @@ enum LumenEmbedConfig {
                 // transition itself and produces the pause-resume the user sees.
                 window.__lumenPipGraceUntil = performance.now() + 3000;
                 const mode = v.webkitPresentationMode || 'inline';
-                post({ type: 'pipState', mode: mode, paused: Boolean(v.paused) });
+                emitPiPState(mode, v.paused);
               } catch (e) {}
             });
             v.addEventListener('enterpictureinpicture', function() {
-              post({ type: 'pipState', mode: 'picture-in-picture', paused: Boolean(v.paused) });
+              emitPiPState('picture-in-picture', v.paused);
             });
             v.addEventListener('leavepictureinpicture', function() {
-              post({ type: 'pipState', mode: 'inline', paused: Boolean(v.paused) });
+              emitPiPState('inline', v.paused);
             });
             v.addEventListener('resize', function() {
               if (v.videoHeight > 0) {
@@ -518,6 +528,7 @@ enum LumenEmbedConfig {
           }
 
           function emitTelemetry() {
+            if (window.__lumenStopped) return;
             const mp = getPlayer();
             const v = getMainVideo();
             if (v) bindVideoEvents(v);
@@ -538,19 +549,34 @@ enum LumenEmbedConfig {
               const obs = readObservedQuality();
               const avail = typeof mp.getAvailableQualityLevels === 'function' ? (mp.getAvailableQualityLevels() || []) : [];
               const data = typeof mp.getVideoData === 'function' ? (mp.getVideoData() || {}) : {};
-              if (data.video_id) activeVideoId = data.video_id;
+              if (pendingVideoId) {
+                if (data.video_id === pendingVideoId) {
+                  activeVideoId = data.video_id;
+                  pendingVideoId = '';
+                } else if (data.video_id && data.video_id !== pendingVideoId) {
+                  // Do not revert activeVideoId to the outgoing video while loadVideoById transitions.
+                  return;
+                }
+              } else if (data.video_id) {
+                activeVideoId = data.video_id;
+              }
 
               // Black-frame instrument: frames stopped arriving although the element claims to play.
               // While the video is in Picture-in-Picture it legitimately stops painting inline, so
               // that state must never be reported as a black frame.
               const pipNow = (v && v.webkitPresentationMode === 'picture-in-picture');
               const pipGrace = Boolean(window.__lumenPipGraceUntil && performance.now() < window.__lumenPipGraceUntil);
+              // Debounce: once reported, stay latched while the same frozen frame persists; only a
+              // new frame (timestamp changed) or a legitimately idle video re-arms the report.
               if (v && !pipNow && !pipGrace && !v.paused && v.readyState >= 2 && v.__lumenLastFrameAt &&
-                  performance.now() - v.__lumenLastFrameAt > 1500 && !window.__lumenBlack) {
-                window.__lumenBlack = true;
-                post({ type: 'blackFrame', msg: 'rs=' + v.readyState + ' vh=' + (v.videoHeight || 0) +
-                  ' t=' + v.currentTime.toFixed(2) + ' pm=' + (v.webkitPresentationMode || 'inline') });
-              } else {
+                  performance.now() - v.__lumenLastFrameAt > 1500) {
+                if (!window.__lumenBlack) {
+                  window.__lumenBlack = true;
+                  window.__lumenBlackAt = v.__lumenLastFrameAt;
+                  post({ type: 'blackFrame', msg: 'rs=' + v.readyState + ' vh=' + (v.videoHeight || 0) +
+                    ' t=' + v.currentTime.toFixed(2) + ' pm=' + (v.webkitPresentationMode || 'inline') });
+                }
+              } else if (window.__lumenBlack && (!v || v.__lumenLastFrameAt !== window.__lumenBlackAt || v.paused)) {
                 window.__lumenBlack = false;
               }
 
@@ -586,11 +612,18 @@ enum LumenEmbedConfig {
               installGestureShield();
               if (typeof mp.addEventListener === 'function') {
                 mp.addEventListener('onStateChange', function(st) {
+                  if (window.__lumenStopped) return;
                   if (st === 1) {
                     applyQualityInternal(desiredQualityToken, desiredQualityHeight, false);
                     emitQualitySnapshot();
                   }
-                  post({ type: 'stateChange', state: st, videoId: activeVideoId });
+                  const stData = typeof mp.getVideoData === 'function' ? (mp.getVideoData() || {}) : {};
+                  const reportedVid = (stData && stData.video_id) ? stData.video_id : activeVideoId;
+                  if (pendingVideoId && reportedVid === pendingVideoId) {
+                    activeVideoId = reportedVid;
+                    pendingVideoId = '';
+                  }
+                  post({ type: 'stateChange', state: st, videoId: reportedVid });
                   emitTelemetry();
                 });
                 mp.addEventListener('onPlaybackQualityChange', function() {
@@ -601,19 +634,21 @@ enum LumenEmbedConfig {
                 });
               }
 
+              window.__lumenStopped = false;
               if (desiredMuted && typeof mp.mute === 'function') mp.mute();
               if (typeof mp.setPlaybackRate === 'function') mp.setPlaybackRate(desiredRate);
               applyQualityInternal(desiredQualityToken, desiredQualityHeight, false);
               mp.playVideo();
 
               const data = typeof mp.getVideoData === 'function' ? (mp.getVideoData() || {}) : {};
-              if (data.video_id) activeVideoId = data.video_id;
+              if (data.video_id && !pendingVideoId) activeVideoId = data.video_id;
               post({ type: 'ready', videoId: activeVideoId });
               emitTelemetry();
             } catch (e) {}
           }
 
           setInterval(function() {
+            if (window.__lumenStopped) return;
             if (!playerBound) tryBindPlayer();
             emitTelemetry();
           }, 250);
@@ -630,6 +665,10 @@ enum LumenEmbedConfig {
 
           // --- Deterministic Native -> Direct Embed Player Commands ---
           window.__lumenLoadVideo = function(vid, startSec, qToken, qHeight, rate) {
+            window.__lumenStopped = false;
+            window.__lumenBlack = false;
+            window.__lumenBlackAt = 0;
+            pendingVideoId = vid;
             activeVideoId = vid;
             desiredQualityToken = qToken || 'hd720';
             desiredQualityHeight = qHeight || 720;
@@ -761,7 +800,7 @@ enum LumenEmbedConfig {
               return;
             }
             if (pipMode(v) === 'picture-in-picture') {
-              post({ type: 'pipState', mode: 'picture-in-picture', paused: !!v.paused });
+              emitPiPState('picture-in-picture', v.paused);
               return;
             }
             if (!pipSupported(v)) { post({ type: 'pipFailed', reason: 'unsupported' }); return; }
@@ -770,7 +809,7 @@ enum LumenEmbedConfig {
               return;
             }
             if (document.pictureInPictureElement) {
-              post({ type: 'pipState', mode: 'picture-in-picture', paused: !!v.paused });
+              emitPiPState('picture-in-picture', v.paused);
               return;
             }
             window.__lumenPiPRequestAt = nowMs;
@@ -785,7 +824,7 @@ enum LumenEmbedConfig {
                   if (pipMode(v) !== 'picture-in-picture') { window.__lumenHoldPiP = false; }
                 }, 1500);
               }
-              post({ type: 'pipState', mode: after, paused: !!v.paused });
+              emitPiPState(after, v.paused);
             }
             catch (e) {
               window.__lumenHoldPiP = false;
@@ -805,7 +844,7 @@ enum LumenEmbedConfig {
                 window.__lumenLastPresentationMode = mode;
                 window.__lumenPipGraceUntil = performance.now() + 3000;
                 if (mode === 'inline') { window.__lumenHoldPiP = false; }
-                post({ type: 'pipState', mode: mode, paused: target ? !!target.paused : false });
+                emitPiPState(mode, target ? target.paused : false);
               } catch (e) {}
             };
             window.addEventListener('webkitpresentationmodechanged', reportPresentation, true);
@@ -862,7 +901,7 @@ enum LumenEmbedConfig {
                 + 'touch-action:none !important;-webkit-tap-highlight-color:transparent !important;'
                 + '-webkit-user-select:none !important;user-select:none !important;';
               let active = false, startX = 0, startY = 0, startAt = 0, moved = false;
-              let panActive = false, panOrient = 0, lastTapAt = 0, lastTapX = 0, scrubbing = false;
+              let panActive = false, panOrient = 0, lastTapAt = 0, lastTapX = 0;
               let pendingTapTimer = null;
               let holdSpeedTimer = null, holdSpeedActive = false;
               // Long press = 2x while the finger stays down (Premium gesture map). Releasing always
@@ -879,7 +918,7 @@ enum LumenEmbedConfig {
               el.addEventListener('touchstart', function(e) {
                 clearHoldSpeed();
                 if (e.touches.length !== 1) { active = false; return; }
-                active = true; moved = false; panActive = false; panOrient = 0; scrubbing = false;
+                active = true; moved = false; panActive = false; panOrient = 0;
                 startX = e.touches[0].clientX; startY = e.touches[0].clientY; startAt = Date.now();
                 holdSpeedTimer = setTimeout(function() {
                   holdSpeedTimer = null;
@@ -898,28 +937,24 @@ enum LumenEmbedConfig {
                   panOrient = (Math.abs(dx) > Math.abs(dy)) ? 1 : -1;
                   clearHoldSpeed();
                 }
-                if (panActive && panOrient === 1) {
-                  /* no scrub */
-                  moved = true;
-                  /* drag-to-seek removed: it moved the video unexpectedly */
-                } else if (panActive) {
+                if (panActive) {
                   moved = true;
                 }
+              }, { passive: true });
+
+              el.addEventListener('touchcancel', function() {
+                active = false; moved = false; panActive = false;
+                clearHoldSpeed();
               }, { passive: true });
 
               el.addEventListener('touchend', function(e) {
                 if (!active) return;
                 active = false;
                 const t = (e.changedTouches && e.changedTouches[0]) || null;
-                const dx = t ? (t.clientX - startX) : 0;
                 const dy = t ? (t.clientY - startY) : 0;
                 const dt = Date.now() - startAt;
                 const wasHeld = holdSpeedActive;
                 clearHoldSpeed();
-                if (scrubbing) {
-                  post({ type: 'gesture', action: 'scrubEnd', value: Math.max(-1, Math.min(1, dx / W())) });
-                  return;
-                }
                 if (wasHeld) {
                   // The long press already did its job (2x while held); never also count it as a tap.
                   return;
@@ -944,11 +979,10 @@ enum LumenEmbedConfig {
                 }
                 if (panOrient === -1 && dt < 800) {
                   if (dy > 70) {
-                    // Swipe down = PiP. Real user activation lives here: request PiP synchronously
-                    // inside the touchend handler (WebKit only honours it from an in-page gesture),
-                    // then tell native to verify the result and fall back to the mini player.
-                    performPiP();
+                    // Swipe down = PiP. Notify native before performPiP() so gesture ordering precedes
+                    // any synchronous pipState/pipFailed message, while keeping user activation intact.
                     post({ type: 'gesture', action: 'swipeDown', value: 0 });
+                    performPiP();
                     return;
                   }
                   if (dy < -70) {
@@ -1130,7 +1164,7 @@ struct LumenChapter: Equatable {
 
 enum LumenChapterClient {
     /// Fetches the creator-defined chapter markers by reading the watch page's
-    /// `ytInitialPlayerResponse`. No API key and no login are needed; when YouTube refuses
+    /// `ytInitialData`. No API key and no login are needed; when YouTube refuses
     /// (consent wall, rate limit) this returns an empty list and the UI simply shows no chapters.
     static func fetchChapters(videoId: String) async -> [LumenChapter] {
         guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") else { return [] }
@@ -1150,26 +1184,42 @@ enum LumenChapterClient {
     }
 
     private static func parseChapters(from html: String) -> [LumenChapter] {
-        guard let json = extractInitialPlayerResponse(from: html) else { return [] }
+        guard let json = extractInitialData(from: html) else { return [] }
         return chapters(from: json)
     }
 
-    private static func extractInitialPlayerResponse(from html: String) -> [String: Any]? {
-        guard let marker = html.range(of: "ytInitialPlayerResponse") else { return nil }
-        var idx = marker.upperBound
-        while idx < html.endIndex {
-            if html[idx] == "=" {
+    /// Finds the `ytInitialData` assignment. Earlier occurrences of the marker (inside strings,
+    /// comments or other scripts) are skipped: only `marker ["']? \s* = \s* {` that parses is used.
+    private static func extractInitialData(from html: String) -> [String: Any]? {
+        var searchFrom = html.startIndex
+        while searchFrom < html.endIndex,
+              let marker = html.range(of: "ytInitialData", range: searchFrom..<html.endIndex) {
+            searchFrom = marker.upperBound
+            var idx = marker.upperBound
+            while idx < html.endIndex, html[idx] == "\"" || html[idx] == "'" || html[idx] == "]" || html[idx] == " " {
                 idx = html.index(after: idx)
-                break
             }
+            guard idx < html.endIndex, html[idx] == "=" else { continue }
             idx = html.index(after: idx)
+            while idx < html.endIndex, html[idx] == " " || html[idx] == "\n" || html[idx] == "\t" || html[idx] == "\r" {
+                idx = html.index(after: idx)
+            }
+            guard idx < html.endIndex, html[idx] == "{" else { continue }
+            guard let data = extractBalancedJSON(html, from: idx),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  !obj.isEmpty else { continue }
+            return obj
         }
-        while idx < html.endIndex, html[idx] == " " || html[idx] == "\n" || html[idx] == "\t" {
-            idx = html.index(after: idx)
+        return nil
+    }
+
+    private static func collectChapterRenderers(in json: Any, into out: inout [[String: Any]]) {
+        if let dict = json as? [String: Any] {
+            if let renderer = dict["chapterRenderer"] as? [String: Any] { out.append(renderer) }
+            for (_, value) in dict { collectChapterRenderers(in: value, into: &out) }
+        } else if let arr = json as? [Any] {
+            for value in arr { collectChapterRenderers(in: value, into: &out) }
         }
-        guard idx < html.endIndex, html[idx] == "{" else { return nil }
-        guard let data = extractBalancedJSON(html, from: idx) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     private static func extractBalancedJSON(_ s: String, from start: String.Index) -> Data? {
@@ -1202,28 +1252,32 @@ enum LumenChapterClient {
     }
 
     private static func chapters(from json: [String: Any]) -> [LumenChapter] {
-        guard let overlays = json["playerOverlays"] as? [String: Any],
-              let por = overlays["playerOverlayRenderer"] as? [String: Any],
-              let dpb = por["decoratedPlayerBarRenderer"] as? [String: Any],
-              let dpb2 = dpb["decoratedPlayerBarRenderer"] as? [String: Any],
-              let pb = dpb2["playerBar"] as? [String: Any],
-              let mmpb = pb["multiMarkersPlayerBarRenderer"] as? [String: Any],
-              let markersMap = mmpb["markersMap"] as? [[String: Any]],
-              let first = markersMap.first,
-              let value = first["value"] as? [String: Any],
-              let chapterArr = value["chapters"] as? [[String: Any]] else { return [] }
+        // Chapters live under ytInitialData.playerOverlays...markersMap[].value.chapters[].chapterRenderer.
+        guard let overlays = json["playerOverlays"] else { return [] }
+        var chapterArr: [[String: Any]] = []
+        collectChapterRenderers(in: overlays, into: &chapterArr)
 
         var result: [LumenChapter] = []
-        for item in chapterArr {
-            guard let renderer = item["chapterRenderer"] as? [String: Any],
-                  let titleObj = renderer["title"] as? [String: Any] else { continue }
+        var seenStarts: Set<Int> = []
+        for renderer in chapterArr {
+            guard let titleObj = renderer["title"] as? [String: Any] else { continue }
             var title = titleObj["simpleText"] as? String ?? ""
             if title.isEmpty, let runs = titleObj["runs"] as? [[String: Any]], let firstRun = runs.first {
                 title = firstRun["text"] as? String ?? ""
             }
-            guard !title.isEmpty,
-                  let ms = renderer["timeRangeStartMillis"] as? NSNumber else { continue }
-            result.append(LumenChapter(start: ms.doubleValue / 1000.0, title: title))
+            guard !title.isEmpty else { continue }
+            let startMs: Double
+            if let ms = renderer["timeRangeStartMillis"] as? NSNumber {
+                startMs = ms.doubleValue
+            } else if let msStr = renderer["timeRangeStartMillis"] as? String, let parsed = Double(msStr) {
+                startMs = parsed
+            } else {
+                continue
+            }
+            let key = Int(startMs.rounded())
+            if seenStarts.insert(key).inserted {
+                result.append(LumenChapter(start: startMs / 1000.0, title: title))
+            }
         }
         result.sort { $0.start < $1.start }
         return result
@@ -1289,14 +1343,26 @@ enum LumenNextVideoClient {
     }
 
     private static func extractJSON(_ html: String, marker: String) -> [String: Any]? {
-        guard let range = html.range(of: marker) else { return nil }
-        var idx = range.upperBound
-        while idx < html.endIndex, html[idx] != "{" {
+        var searchFrom = html.startIndex
+        while searchFrom < html.endIndex,
+              let range = html.range(of: marker, range: searchFrom..<html.endIndex) {
+            searchFrom = range.upperBound
+            var idx = range.upperBound
+            while idx < html.endIndex, html[idx] == "\"" || html[idx] == "'" || html[idx] == "]" || html[idx] == " " {
+                idx = html.index(after: idx)
+            }
+            guard idx < html.endIndex, html[idx] == "=" else { continue }
             idx = html.index(after: idx)
+            while idx < html.endIndex, html[idx] == " " || html[idx] == "\n" || html[idx] == "\t" || html[idx] == "\r" {
+                idx = html.index(after: idx)
+            }
+            guard idx < html.endIndex, html[idx] == "{" else { continue }
+            guard let data = extractBalancedJSON(html, from: idx),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  !obj.isEmpty else { continue }
+            return obj
         }
-        guard idx < html.endIndex else { return nil }
-        guard let data = extractBalancedJSON(html, from: idx) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return nil
     }
 
     private static func extractBalancedJSON(_ s: String, from start: String.Index) -> Data? {
