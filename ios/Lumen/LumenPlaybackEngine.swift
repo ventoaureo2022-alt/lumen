@@ -185,6 +185,7 @@ final class LumenPlaybackEngine: ObservableObject {
     // In-page gesture scrub bookkeeping (horizontal drag = scrubbing)
     private var scrubBaseTime: Double = 0
     private var scrubPreviewTime: Double?
+    private var lastQualityMissKey: String = ""
 
     // Bootstrap & autoplay supervision: never leave the user staring at an endless black spinner.
     private var bootstrapDeadline: DispatchWorkItem?
@@ -1308,7 +1309,15 @@ final class LumenPlaybackEngine: ObservableObject {
         applyReportedQuality(token: "", availableTokens: report.availableTokens, videoHeight: 0)
 
         if !report.isHonoured && !report.requestedToken.isEmpty {
-            LumenDiag.log("quality not honoured req=\(report.requestedToken) real=\(report.reportedToken) h=\(report.videoHeight) kind=\(report.streamKind)")
+            // Log only when the observed pair changes: telemetry repeats it every couple of seconds
+            // and used to flood Diagnostics (hiding the real signal).
+            let key = "\(report.requestedToken)|\(report.reportedToken)|\(report.videoHeight)"
+            if key != lastQualityMissKey {
+                lastQualityMissKey = key
+                LumenDiag.log("quality not honoured req=\(report.requestedToken) real=\(report.reportedToken) h=\(report.videoHeight) kind=\(report.streamKind)")
+            }
+        } else {
+            lastQualityMissKey = ""
         }
     }
 
