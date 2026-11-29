@@ -685,17 +685,14 @@ struct LumenPlayerView: View {
         .padding(.bottom, isMini ? dockTotalBottomOffset : 0)
         .shadow(color: .black.opacity(isMini ? 0.55 : 0.25), radius: isMini ? 18 : 10, y: isMini ? 8 : 4)
         .onAppear {
-            engine.armPiPHotspot(isExpandedSurface ? pipRect : nil, armed: controlsVisible)
             scheduleHideControls()
         }
-        .onChange(of: engine.mode) { mode in
+        .onChange(of: engine.mode) { _ in
             dragX = 0
             dragY = 0
             miniDragY = 0
             controlsVisible = true
             scheduleHideControls()
-            let isExpandedNow = (mode == .expanded || mode == .fullscreen)
-            engine.armPiPHotspot(isExpandedNow ? hudPiPRect(for: containerSize) : nil, armed: true)
         }
         .onChange(of: engine.hudToggleNonce) { _ in
             toggleControls()
@@ -709,16 +706,7 @@ struct LumenPlayerView: View {
             scheduleHideControls()
         }
         .onChange(of: controlsVisible) { visible in
-            engine.armPiPHotspot(engine.showsExpandedSurface ? hudPiPRect(for: containerSize) : nil, armed: visible)
         }
-        .onChange(of: containerSize) { newSize in
-            // Fullscreen rotation changes the player size: re-anchor the in-page hotspot.
-            // Only the full-bleed layer (inline height == container height) owns that surface;
-            // the portrait layer is still mounted behind it and must not re-arm.
-            guard engine.isFullscreen, abs(newSize.height - inlineHeight) < 1 else { return }
-            engine.armPiPHotspot(hudPiPRect(for: newSize), armed: controlsVisible)
-        }
-        .onChange(of: engine.isPlaying) { playing in
             if playing { scheduleHideControls() }
         }
     }
@@ -829,19 +817,6 @@ struct LumenPlayerView: View {
                         .frame(width: 34, height: 34)
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-
-                    // The tap that reaches this glyph is handled INSIDE the page (invisible 34 pt
-                    // hotspot armed exactly here) because WebKit only enters PiP from a real
-                    // in-page gesture; a native request crashes. The page then reports `pipTap`
-                    // so native verifies the result and falls back to the mini player if needed.
-                    Image(systemName: engine.isPiPActive ? "pip.exit" : "pip.enter")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(engine.isPiPActive ? coralStart : .white)
-                        .frame(width: pipButtonSide, height: pipButtonSide)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-                        .allowsHitTesting(false)
-                        .accessibilityLabel(engine.isPiPActive ? "Salir de Picture in Picture" : "Picture in Picture")
                 }
                 .padding(.top, hudTopPad)
                 .padding(.horizontal, hudSidePad)

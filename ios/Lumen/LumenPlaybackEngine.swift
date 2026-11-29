@@ -361,9 +361,8 @@ final class LumenPlaybackEngine: ObservableObject {
     /// only safe actions are snapshotting the position and keeping the audio session + grace task alive.
     func handleDidEnterBackground() {
         guard !isInBackground else { return }
-        // Sticky activation: after the in-page gesture that opened the video, WebKit can honour a
-        // presentation-mode switch without a fresh touch. If it refuses, nothing is shown.
-        attemptAutomaticPiP()
+        // No automatic PiP here: leaving the app (home gesture, lock, app switch) must not spawn a
+        // floating window. PiP is only the explicit long-press on the video.
         isInBackground = true
         isAutoResuming = false
         resumeProbeDepth = 0
@@ -1051,8 +1050,12 @@ final class LumenPlaybackEngine: ObservableObject {
             enterFullscreen()
         case "swipeDown":
             handleSwipeDownGesture()
-        case "pipTap":
-            startCompactPiP(fromPageGesture: true)
+        case "pipTap", "pipLongPress":
+            if autoPiPEnabled {
+                startCompactPiP(fromPageGesture: true)
+            } else {
+                onToast?("PiP desactivado en Ajustes")
+            }
         default:
             break
         }
@@ -1061,24 +1064,13 @@ final class LumenPlaybackEngine: ObservableObject {
     /// Swipe down = the natural "minimize" gesture, and the ONLY place where real user activation
     /// exists for WebKit PiP. PiP first, in-app mini player as a guaranteed fallback.
     private func handleSwipeDownGesture() {
-        // In fullscreen, a downward swipe means "leave fullscreen" (predictable), not "start PiP".
+        // A downward swipe is the natural "minimize" gesture and must NEVER pop the PiP window:
+        // users leave the player this way all the time and the floating window was intrusive.
         if mode == .fullscreen {
             exitFullscreen()
             return
         }
-        guard autoPiPEnabled else {
-            // The Settings toggle is wired to real behaviour, not decoration.
-            minimizeToMini()
-            return
-        }
-        startCompactPiP(fromPageGesture: true)
-        // Give WebKit + our verification chain (~1.05 s) time to confirm PiP before falling back.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
-            guard let self = self else { return }
-            if !self.isPiPActive && self.mode != .mini && self.mode != .hidden && self.mode != .pip {
-                self.minimizeToMini()
-            }
-        }
+        minimizeToMini()
     }
 
     // MARK: - Wiring Bidirectional LumenEmbedEngine Callbacks

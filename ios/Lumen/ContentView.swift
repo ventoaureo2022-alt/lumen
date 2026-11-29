@@ -565,7 +565,7 @@ struct SettingsSheet: View {
                 }
 
                 Section("Reproducción, Segundo Plano y PiP") {
-                    Toggle("PiP automático al deslizar hacia abajo", isOn: $model.autoPiPEnabled)
+                    Toggle("PiP con pulsación larga en el vídeo", isOn: $model.autoPiPEnabled)
                         .onChange(of: model.autoPiPEnabled) { _ in model.syncConfig() }
 
                     Toggle("Audio del navegador en segundo plano", isOn: $model.backgroundAudioEnabled)

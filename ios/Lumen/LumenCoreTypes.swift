@@ -883,6 +883,13 @@ enum LumenEmbedConfig {
                   post({ type: 'gesture', action: 'scrubEnd', value: Math.max(-1, Math.min(1, dx / W())) });
                   return;
                 }
+                if (!panActive && !moved && dt >= 600) {
+                  // Deliberate gesture: long-press on the video = PiP. Unambiguous, so a normal
+                  // downward swipe (minimize) or leaving the app never pops the floating window.
+                  post({ type: 'gesture', action: 'pipLongPress', value: 0 });
+                  performPiP();
+                  return;
+                }
                 if (!panActive && !moved) {
                   const now = Date.now();
                   if (now - lastTapAt < 300 && pendingTapTimer) {
