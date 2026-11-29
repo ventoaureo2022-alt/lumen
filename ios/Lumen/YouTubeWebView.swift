@@ -73,6 +73,8 @@ final class LumenWebModel: ObservableObject {
     @Published var isSearchActive = false
     @Published var searchQuery = ""
     @Published var searchSuggestions: [String] = []
+    @Published var isSignedIn = false
+    @Published var showAccountSheet = false
 
     @AppStorage("adBlockEnabled") var adBlockEnabled = true
     @AppStorage("backgroundAudioEnabled") var backgroundAudioEnabled = true
@@ -101,10 +103,13 @@ final class LumenWebModel: ObservableObject {
     private var engineCancellable: AnyCancellable?
     private var lastSafeBottom: CGFloat = -1
     private var lastDockInset: CGFloat = -1
+    /// One-shot guard so the "sign in to see real subscriptions" hint is not repeated all session.
+    private var didWarnAboutSignIn = false
 
     /// True when a native local tab (Suscripciones / Biblioteca) is displayed instead of browse WebView
     var showsNativeLocalTab: Bool {
-        !engine.showsExpandedSurface && (activeTab == .subscriptions || activeTab == .profile) && isRootTabRoute
+        if isSignedIn { return false }
+        return !engine.showsExpandedSurface && (activeTab == .subscriptions || activeTab == .profile) && isRootTabRoute
     }
 
     init() {
@@ -141,6 +146,9 @@ final class LumenWebModel: ObservableObject {
         engine.onRequestVideoDetailRoute = { [weak self] videoId in
             self?.ensureWatchDetailPageLoaded(for: videoId)
         }
+
+        // Pick up a Google session that survived a previous launch (cookies are persistent).
+        refreshSignInState()
     }
 
     deinit {
@@ -327,12 +335,19 @@ final class LumenWebModel: ObservableObject {
             engine.minimizeToMini()
         }
 
-        // Suscripciones & Biblioteca are 100% native local SwiftUI views (no Google OAuth required!)
+        // Suscripciones & Biblioteca are native local SwiftUI views ONLY while signed out.
+        // With a real Google session they navigate to the genuine YouTube routes below.
         if tab == .subscriptions || tab == .profile {
-            if tab == .subscriptions {
-                localStore.refreshSubscriptionFeed()
+            if !isSignedIn {
+                if tab == .subscriptions {
+                    localStore.refreshSubscriptionFeed()
+                    if !didWarnAboutSignIn {
+                        didWarnAboutSignIn = true
+                        showToast("Inicia sesión en Ajustes → Cuenta de Google para ver tus suscripciones reales")
+                    }
+                }
+                return
             }
-            return
         }
 
         let targetPath = tab.destinationPath
@@ -349,6 +364,16 @@ final class LumenWebModel: ObservableObject {
         })();
         """
         webView?.evaluateJavaScript(js, completionHandler: nil)
+
+        // Safety net: if the page did not end up on the requested root route (signed-in
+        // YouTube can be slower to re-render the pivot bar), force the navigation once.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+            guard let self = self, let wv = self.webView, self.activeTab == tab else { return }
+            let rawPath = wv.url?.path ?? ""
+            let currentPath = rawPath.isEmpty ? "/" : rawPath
+            guard currentPath != targetPath else { return }
+            wv.evaluateJavaScript("location.assign('https://m.youtube.com\(targetPath)')", completionHandler: nil)
+        }
     }
 
     func updateSearchSuggestions(for query: String) {
@@ -461,7 +486,65 @@ final class LumenWebModel: ObservableObject {
         } else {
             webView?.reload()
         }
+        refreshSignInState()
     }
+
+    // MARK: - Google / YouTube Account State (Shared Cookie Jar)
+
+    /// Reads the shared cookie jar to know whether a Google session exists (SAPISID only exists when signed in).
+    func refreshSignInState() {
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+            let signed = cookies.contains { cookie in
+                let n = cookie.name
+                return n == "SAPISID" || n == "__Secure-1PSID" || n == "SID"
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if self.isSignedIn != signed { self.isSignedIn = signed }
+            }
+        }
+    }
+
+    func openAccountSheet() { showAccountSheet = true }
+
+    /// Called by the account sheet once Google set the session cookies.
+    func handleSignedIn() {
+        refreshSignInState()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.loadPersonalizedHome()
+        }
+    }
+
+    func loadPersonalizedHome() {
+        showToast(isSignedInTitle())
+        guard let url = URL(string: "https://m.youtube.com") else { return }
+        webView?.load(URLRequest(url: url))
+        activeTab = .home
+        isRootTabRoute = true
+        isShortsRoute = false
+    }
+
+    func signOutOfGoogle() {
+        let store = WKWebsiteDataStore.default()
+        store.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+            let targets = records.filter { rec in
+                let n = rec.displayName.lowercased()
+                return n.contains("google") || n.contains("youtube") || n.contains("ytimg")
+            }
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: targets) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    self.isSignedIn = false
+                    self.showToast("Sesión de Google cerrada")
+                    if let url = URL(string: "https://m.youtube.com") {
+                        self.webView?.load(URLRequest(url: url))
+                    }
+                }
+            }
+        }
+    }
+
+    private func isSignedInTitle() -> String { "Sesión iniciada" }
 
     func goBack() {
         if isSearchActive {
@@ -698,6 +781,7 @@ struct YouTubeWebView: UIViewRepresentable {
                 self.model.canGoBack = webView.canGoBack
                 self.model.syncConfig()
                 self.model.syncWebAudioGuard(expandedActive: self.model.engine.showsExpandedSurface)
+                self.model.refreshSignInState()
             }
         }
 

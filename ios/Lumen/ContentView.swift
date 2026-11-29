@@ -212,6 +212,18 @@ struct ContentView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $model.showAccountSheet) {
+            LumenAccountView(
+                onSignedIn: {
+                    model.handleSignedIn()
+                    // Close the sheet once the session is confirmed so the personalised home shows up.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                        model.showAccountSheet = false
+                    }
+                },
+                onCancel: { model.showAccountSheet = false }
+            )
+        }
     }
 
     @ViewBuilder
@@ -575,6 +587,30 @@ struct SettingsSheet: View {
                     } label: {
                         Label("Copiar copia de seguridad (JSON)", systemImage: "doc.on.doc")
                     }
+                }
+
+                Section(header: Text("Cuenta de Google")) {
+                    HStack {
+                        Label(model.isSignedIn ? "Sesión iniciada" : "Sin sesión",
+                              systemImage: model.isSignedIn ? "person.crop.circle.badge.checkmark" : "person.crop.circle")
+                        Spacer()
+                        if model.isSignedIn {
+                            Button("Cerrar sesión") { model.signOutOfGoogle() }
+                                .buttonStyle(.borderless)
+                        } else {
+                            Button("Iniciar sesión") {
+                                // Only one sheet can be presented at a time: close Settings first.
+                                dismiss()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                    model.showAccountSheet = true
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    Text("Al iniciar sesión verás tus suscripciones, tu historial y recomendaciones reales de tu cuenta.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 Section {
