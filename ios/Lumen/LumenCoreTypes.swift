@@ -680,7 +680,7 @@ enum LumenEmbedConfig {
           };
 
           // Non-destructive recovery: never rewinds a video that is already advancing.
-          // Returns 'unreachable' | 'already-playing' | 'resumed' | 'reloaded-seek' | 'error'.
+          // Returns 'unreachable' | 'already-playing' | 'resumed' | 'reloaded-seek' | 'buffering' | 'error'.
           window.__lumenRecoverBuffering = function(fallbackSec) {
             var mp = getPlayer(); var v = getMainVideo();
             if (!mp && !v) return 'unreachable';
@@ -689,6 +689,7 @@ enum LumenEmbedConfig {
                 ? Number(mp.getCurrentTime()) : (v ? Number(v.currentTime) : 0);
               var st = (mp && typeof mp.getPlayerState === 'function') ? mp.getPlayerState() : -1;
               var paused = (v && v.paused) || st === 2;
+              var buffering = st === 3;
               var fresh = !isFinite(cur) || cur < 1.0;
               var target = fresh ? Math.max(0, Number(fallbackSec) || 0) : cur;
               if (fresh && mp && typeof mp.seekTo === 'function') mp.seekTo(target, true);
@@ -696,7 +697,24 @@ enum LumenEmbedConfig {
                 if (mp && typeof mp.playVideo === 'function') mp.playVideo();
                 else if (v) v.play().catch(function() {});
               }
+              if (buffering) return 'buffering';
               return paused ? (fresh ? 'reloaded-seek' : 'resumed') : 'already-playing';
+            } catch (e) { return 'error'; }
+          };
+
+          // Force the decoder to re-engage at the current position. Used ONLY when a stall is already
+          // detected (watchdog / black-frame), so it always seeks + plays: a frozen "playing" state
+          // (state=1 but time not advancing) is nudged instead of falsely reported as fine.
+          window.__lumenNudgePlayback = function(sec) {
+            var mp = getPlayer(); var v = getMainVideo();
+            if (!mp && !v) return 'unreachable';
+            try {
+              var target = Math.max(0, Number(sec) || 0);
+              if (mp && typeof mp.seekTo === 'function') mp.seekTo(target, true);
+              else if (v) { try { v.currentTime = target; } catch (e) {} }
+              if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+              else if (v) v.play().catch(function() {});
+              return 'nudged';
             } catch (e) { return 'error'; }
           };
 

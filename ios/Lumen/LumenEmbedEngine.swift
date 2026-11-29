@@ -294,6 +294,37 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
         }
     }
 
+    /// Forces the decoder to re-engage at the given second (seek + play). Used only when a stall has
+    /// already been detected, so a frozen "playing" state is actually recovered instead of being
+    /// reported as fine. Returns 'nudged' | 'unreachable' | 'no-bridge' | 'error'.
+    func nudgePlayback(at seconds: Double, completion: ((String) -> Void)? = nil) {
+        let clamped = max(0, seconds.isFinite ? seconds : 0)
+        let sec = String(format: "%.2f", clamped)
+        let cb = completion
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.nudgePlayback(at: clamped, completion: cb)
+            }
+            return
+        }
+        if isFallbackWatchMode {
+            webView.evaluateJavaScript(
+                "(function(){var v=document.querySelector('video');if(!v){return 'unreachable';}" +
+                "try{v.currentTime=\(sec);}catch(e){}v.play().catch(function(){});return 'nudged';})()"
+            ) { result, _ in cb?((result as? String) ?? "unknown") }
+            return
+        }
+        webView.evaluateJavaScript(
+            "window.__lumenNudgePlayback ? window.__lumenNudgePlayback(\(sec)) : 'no-bridge';"
+        ) { result, error in
+            if error != nil {
+                cb?("unreachable")
+                return
+            }
+            cb?((result as? String) ?? "unknown")
+        }
+    }
+
     func setQuality(_ quality: LumenQuality) {
         evaluate("window.__lumenSetQuality && window.__lumenSetQuality('\(quality.ytToken)', \(quality.targetHeight));")
     }

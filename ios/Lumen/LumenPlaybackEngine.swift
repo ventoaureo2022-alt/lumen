@@ -1217,6 +1217,7 @@ final class LumenPlaybackEngine: ObservableObject {
                     self.lastProgressAt = Date()
                     self.bufferingSince = nil
                     self.recoveryAttempts = 0
+                    self.blackFrameRecoveries = 0
                 }
                 self.lastConfirmedTime = currentTime
                 self.clock.currentTime = currentTime
@@ -1272,6 +1273,14 @@ final class LumenPlaybackEngine: ObservableObject {
                 if self.mode != .fullscreen {
                     self.mode = .pip
                 }
+                // YouTube's embed pauses the video the moment it enters the floating window; that is
+                // the "PiP pausa el vídeo" the user saw. Resume right after the mode change settles.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                    guard let self = self, self.isPiPActive, self.shouldBePlaying,
+                          self.currentVideoId != nil else { return }
+                    self.embedEngine.playVideo()
+                    LumenDiag.log("pip auto-resume")
+                }
             } else if self.isPiPActive {
                 // System teardown (video not paused) and app restore both mean "keep playing";
                 // only the user 'X' close reports a paused video.
@@ -1321,8 +1330,8 @@ final class LumenPlaybackEngine: ObservableObject {
             self.blackFrameRecoveries += 1
             self.embedEngine.repaintAfterReparent()
             let target = max(self.clock.currentTime, self.lastConfirmedTime)
-            self.embedEngine.recoverFromBuffering(at: target) { outcome in
-                LumenDiag.log("blackFrame recover → \(outcome)")
+            self.embedEngine.nudgePlayback(at: target) { outcome in
+                LumenDiag.log("blackFrame nudge → \(outcome)")
             }
         }
 
@@ -1424,14 +1433,12 @@ final class LumenPlaybackEngine: ObservableObject {
         LumenDiag.log("watchdog #\(recoveryAttempts) state=\(embedState.rawValue)")
 
         if recoveryAttempts <= 2 {
-            // Instant non-destructive recovery: never rewinds a video that is already advancing
-            embedEngine.recoverFromBuffering(at: lastConfirmedTime) { [weak self] outcome in
+            // A stall is already detected here, so nudge (seek + play) instead of "resume if paused":
+            // a frozen "playing" state must never be reported as fine ("already-playing").
+            embedEngine.nudgePlayback(at: lastConfirmedTime) { [weak self] outcome in
                 guard let self = self else { return }
-                LumenDiag.log("watchdog recover → \(outcome)")
-                if outcome == "already-playing" {
-                    self.recoveryAttempts = 0
-                    self.bufferingSince = nil
-                } else if outcome == "unreachable" || outcome == "no-bridge" {
+                LumenDiag.log("watchdog nudge → \(outcome)")
+                if outcome == "unreachable" || outcome == "no-bridge" {
                     self.recoveryAttempts = 0
                     self.foregroundGraceUntil = Date().addingTimeInterval(6.0)
                     self.hardReloadCurrentVideo(after: 0.5)
