@@ -176,11 +176,17 @@ final class LumenAppState: ObservableObject {
     }
 
     func toggleMiniPlayerPlayback() {
-        if playerMode == .mini, engine.isPlaying {
+        if engine.isPlaying {
             engine.pause()
-        } else {
-            engine.play()
+            return
         }
+        if engine.isPiPActive {
+            engine.play()
+            return
+        }
+        // Sin PiP el video no se ve desde la barra mini: se vuelve al reproductor completo.
+        playerMode = .full
+        engine.play()
     }
 
     // MARK: queue / next / previous
@@ -451,9 +457,17 @@ final class LumenAppState: ObservableObject {
                     channelError = "Este canal no devolvio videos"
                 }
             } catch {
-                channelError = error.localizedDescription
-                if let cached = store.cachedVideos(channelId: id) {
+                // The browse endpoint can be rate-limited by IP. The public RSS feed of the
+                // channel works without any of that, so the channel still lists its videos.
+                if let cached = store.cachedVideos(channelId: id), !cached.isEmpty {
                     channelVideos = cached
+                    diag.log("channel", "canal \(id) desde cache (\(cached.count) videos)")
+                } else if let feed = try? await LumenRSS.load(channelId: id), !feed.videos.isEmpty {
+                    channelVideos = feed.videos
+                    store.storeFeed(channelId: id, videos: feed.videos)
+                    diag.log("channel", "canal \(id) servido por RSS (\(feed.videos.count) videos)")
+                } else {
+                    channelError = error.localizedDescription
                 }
             }
             isChannelLoading = false

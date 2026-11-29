@@ -1,0 +1,2415 @@
+{
+ "__fixture": {
+  "source": "https://www.youtube.com/results?search_query=lofi (HTML ytInitialData)",
+  "captured": "2026-11-29",
+  "note": "true renderer shapes from the HTML fallback path; ids/titles are real, media urls sanitized"
+ },
+ "contents": {
+  "results": [
+   {
+    "videoRenderer": {
+     "videoId": "rFZHOHl-L8A",
+     "thumbnail": {
+      "thumbnails": [
+       {
+        "url": "https://example.invalid/media",
+        "width": 360,
+        "height": 202
+       },
+       {
+        "url": "https://example.invalid/media",
+        "width": 720,
+        "height": 404
+       }
+      ]
+     },
+     "title": {
+      "runs": [
+       {
+        "text": "lofi hip hop radio 📚 beats to relax/study to"
+       }
+      ],
+      "accessibility": {
+       "accessibilityData": {
+        "label": "lofi hip hop radio 📚 beats to relax/study to"
+       }
+      }
+     },
+     "longBylineText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "viewCountText": {
+      "runs": [
+       {
+        "text": "9,877"
+       },
+       {
+        "text": " watching"
+       }
+      ]
+     },
+     "navigationEndpoint": {
+      "commandMetadata": {
+       "webCommandMetadata": {
+        "url": "/watch?v=rFZHOHl-L8A&pp=ygUEbG9maQ%3D%3D",
+        "webPageType": "WEB_PAGE_TYPE_WATCH",
+        "rootVe": 3832
+       }
+      },
+      "watchEndpoint": {
+       "videoId": "rFZHOHl-L8A",
+       "params": "qgMEbG9maboDDxINUkRueDMyVWUwQUFBMLoDCwjTnsrztYiA7-IBugMLCI2AgOieyv2OnwG6AwsI5vHclMn1vIjjAboDCwi0yI6D0O7otfMBugMLCO2Swqa-hM2vsAG6AwoItIjDlZqVyq5iugMLCO2R7KnEhdXWnwG6AwsInq_ZkIXXmJqVAboDCgiO5sSGia2gkSS6AwsI_9TOhITk3IOrAboDCgj61Przyofp9ji6AwsIkuCU6_zim5zpAboDCgjqxePHxae8wgW6AwsIg5fNiNK-0vjcAboDCgiSkqPn38bztRO6AwoI9PKr5J-4iPdLugMLCI3Wj7b__q7p0wG6AwoI9vyN0oiG6Z8k6gMCEAHyAwUNFvAbPw%3D%3D",
+       "playerParams": "ygUEbG9maQ%3D%3D",
+       "watchEndpointSupportedOnesieConfig": {
+        "html5PlaybackOnesieConfig": {
+         "commonConfig": {
+          "url": "https://example.invalid/media"
+         }
+        }
+       }
+      }
+     },
+     "badges": [
+      {
+       "metadataBadgeRenderer": {
+        "icon": {
+         "iconType": "LIVE"
+        },
+        "style": "BADGE_STYLE_TYPE_LIVE_NOW",
+        "label": "LIVE"
+       }
+      },
+      {
+       "metadataBadgeRenderer": {
+        "icon": {
+         "iconType": "OUTLINE_BAG"
+        },
+        "style": "BADGE_STYLE_TYPE_SIMPLE",
+        "label": "22 products"
+       }
+      }
+     ],
+     "ownerBadges": [
+      {
+       "metadataBadgeRenderer": {
+        "icon": {
+         "iconType": "AUDIO_BADGE"
+        },
+        "style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST",
+        "tooltip": "Official Artist Channel",
+        "accessibilityData": {
+         "label": "Official Artist Channel"
+        }
+       }
+      }
+     ],
+     "ownerText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "shortBylineText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "showActionMenu": false,
+     "shortViewCountText": {
+      "runs": [
+       {
+        "text": "9.8K"
+       },
+       {
+        "text": " watching"
+       }
+      ],
+      "accessibility": {
+       "accessibilityData": {
+        "label": "9.8 thousand watching"
+       }
+      }
+     },
+     "channelThumbnailSupportedRenderers": {
+      "channelThumbnailWithLinkRenderer": {
+       "thumbnail": {
+        "thumbnails": [
+         {
+          "url": "https://yt3.ggpht.com/REcZL_LGu0DaDaC-G7VIbN0uE_5l-i_dw6ZvOETRnY3pRhUmfkOq6C1MLephPZkV4VSzQAhEi_4=s88-c-k-c0x00ffffff-no-rj",
+          "width": 68,
+          "height": 68
+         }
+        ]
+       },
+       "navigationEndpoint": {
+        "commandMetadata": {
+         "webCommandMetadata": {
+          "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+          "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+          "rootVe": 3611,
+          "apiUrl": "/youtubei/v1/browse"
+         }
+        },
+        "browseEndpoint": {
+         "browseId": "UCSJ4gkVC6NrvII8umztf0Ow"
+        }
+       },
+       "accessibility": {
+        "accessibilityData": {
+         "label": "Go to channel Lofi Girl"
+        }
+       }
+      }
+     },
+     "thumbnailOverlays": [
+      {
+       "thumbnailOverlayToggleButtonRenderer": {
+        "isToggled": false,
+        "untoggledIcon": {
+         "iconType": "WATCH_LATER"
+        },
+        "toggledIcon": {
+         "iconType": "CHECK"
+        },
+        "untoggledTooltip": "Watch later",
+        "toggledTooltip": "Added",
+        "untoggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true,
+           "apiUrl": "/youtubei/v1/browse/edit_playlist"
+          }
+         },
+         "playlistEditEndpoint": {
+          "playlistId": "WL",
+          "actions": [
+           {
+            "addedVideoId": "rFZHOHl-L8A",
+            "action": "ACTION_ADD_VIDEO"
+           }
+          ]
+         }
+        },
+        "toggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true,
+           "apiUrl": "/youtubei/v1/browse/edit_playlist"
+          }
+         },
+         "playlistEditEndpoint": {
+          "playlistId": "WL",
+          "actions": [
+           {
+            "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+            "removedVideoId": "rFZHOHl-L8A"
+           }
+          ]
+         }
+        },
+        "untoggledAccessibility": {
+         "accessibilityData": {
+          "label": "Watch later"
+         }
+        },
+        "toggledAccessibility": {
+         "accessibilityData": {
+          "label": "Added"
+         }
+        }
+       }
+      },
+      {
+       "thumbnailOverlayToggleButtonRenderer": {
+        "untoggledIcon": {
+         "iconType": "ADD_TO_QUEUE_TAIL"
+        },
+        "toggledIcon": {
+         "iconType": "PLAYLIST_ADD_CHECK"
+        },
+        "untoggledTooltip": "Add to queue",
+        "toggledTooltip": "Added",
+        "untoggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true
+          }
+         },
+         "signalServiceEndpoint": {
+          "signal": "CLIENT_SIGNAL",
+          "actions": [
+           {
+            "addToPlaylistCommand": {
+             "openMiniplayer": true,
+             "videoId": "rFZHOHl-L8A",
+             "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+             "onCreateListCommand": {
+              "commandMetadata": {
+               "webCommandMetadata": {
+                "sendPost": true,
+                "apiUrl": "/youtubei/v1/playlist/create"
+               }
+              },
+              "createPlaylistServiceEndpoint": {
+               "videoIds": [
+                "rFZHOHl-L8A"
+               ],
+               "params": "CAQ%3D"
+              }
+             },
+             "videoIds": [
+              "rFZHOHl-L8A"
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "untoggledAccessibility": {
+         "accessibilityData": {
+          "label": "Add to queue"
+         }
+        },
+        "toggledAccessibility": {
+         "accessibilityData": {
+          "label": "Added"
+         }
+        }
+       }
+      },
+      {
+       "thumbnailOverlayNowPlayingRenderer": {
+        "text": {
+         "runs": [
+          {
+           "text": "Now playing"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "thumbnailOverlayLoadingPreviewRenderer": {
+        "text": {
+         "runs": [
+          {
+           "text": "Keep hovering to play"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "detailedMetadataSnippets": [
+      {
+       "snippetText": {
+        "runs": [
+         {
+          "text": "Holiday season is approaching 2026 Christmas playlist available now: https://lnk.to/Christmas_lofi02 | Listen on Spotify, ..."
+         }
+        ]
+       },
+       "snippetHoverText": {
+        "runs": [
+         {
+          "text": "From the video description"
+         }
+        ]
+       },
+       "maxOneLine": false
+      }
+     ],
+     "inlinePlaybackEndpoint": {
+      "commandMetadata": {
+       "webCommandMetadata": {
+        "url": "/watch?v=rFZHOHl-L8A&pp=YAHIAQGiBhUBAym6iwgtP_UPrWYlesOESx3gLmA%3D",
+        "webPageType": "WEB_PAGE_TYPE_WATCH",
+        "rootVe": 3832
+       }
+      },
+      "watchEndpoint": {
+       "videoId": "rFZHOHl-L8A",
+       "params": "qgMEbG9maboDDxINUkRueDMyVWUwQUFBMLoDCwjTnsrztYiA7-IBugMLCI2AgOieyv2OnwG6AwsI5vHclMn1vIjjAboDCwi0yI6D0O7otfMBugMLCO2Swqa-hM2vsAG6AwoItIjDlZqVyq5iugMLCO2R7KnEhdXWnwG6AwsInq_ZkIXXmJqVAboDCgiO5sSGia2gkSS6AwsI_9TOhITk3IOrAboDCgj61Przyofp9ji6AwsIkuCU6_zim5zpAboDCgjqxePHxae8wgW6AwsIg5fNiNK-0vjcAboDCgiSkqPn38bztRO6AwoI9PKr5J-4iPdLugMLCI3Wj7b__q7p0wG6AwoI9vyN0oiG6Z8k6gMCEAHyAwUNFvAbPw%3D%3D",
+       "playerParams": "YAHIAQGiBhUBAym6iwgtP_UPrWYlesOESx3gLmA%3D",
+       "playerExtraUrlParams": [
+        {
+         "key": "inline",
+         "value": "1"
+        }
+       ],
+       "watchEndpointSupportedOnesieConfig": {
+        "html5PlaybackOnesieConfig": {
+         "commonConfig": {
+          "url": "https://example.invalid/media"
+         }
+        }
+       }
+      }
+     },
+     "searchVideoResultEntityKey": "EgtyRlpIT0hsLUw4QSDnAigB",
+     "avatar": {
+      "decoratedAvatarViewModel": {
+       "avatar": {
+        "avatarViewModel": {
+         "image": {
+          "sources": [
+           {
+            "url": "https://yt3.ggpht.com/REcZL_LGu0DaDaC-G7VIbN0uE_5l-i_dw6ZvOETRnY3pRhUmfkOq6C1MLephPZkV4VSzQAhEi_4=s88-c-k-c0x00ffffff-no-rj",
+            "width": 68,
+            "height": 68
+           }
+          ]
+         },
+         "avatarImageSize": "AVATAR_SIZE_M"
+        }
+       },
+       "a11yLabel": "Go to channel Lofi Girl",
+       "rendererContext": {
+        "commandContext": {
+         "onTap": {
+          "innertubeCommand": {
+           "commandMetadata": {
+            "webCommandMetadata": {
+             "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+             "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+             "rootVe": 3611,
+             "apiUrl": "/youtubei/v1/browse"
+            }
+           },
+           "browseEndpoint": {
+            "browseId": "UCSJ4gkVC6NrvII8umztf0Ow"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "videoRenderer": {
+     "videoId": "4t4AQ15yj1M",
+     "thumbnail": {
+      "thumbnails": [
+       {
+        "url": "https://example.invalid/media",
+        "width": 360,
+        "height": 202
+       },
+       {
+        "url": "https://example.invalid/media",
+        "width": 720,
+        "height": 404
+       }
+      ]
+     },
+     "title": {
+      "runs": [
+       {
+        "text": "christmas lofi radio 🎄 cozy ambience to relax to"
+       }
+      ],
+      "accessibility": {
+       "accessibilityData": {
+        "label": "christmas lofi radio 🎄 cozy ambience to relax to"
+       }
+      }
+     },
+     "longBylineText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "viewCountText": {
+      "runs": [
+       {
+        "text": "3,498"
+       },
+       {
+        "text": " watching"
+       }
+      ]
+     },
+     "navigationEndpoint": {
+      "commandMetadata": {
+       "webCommandMetadata": {
+        "url": "/watch?v=4t4AQ15yj1M&pp=ygUEbG9maQ%3D%3D",
+        "webPageType": "WEB_PAGE_TYPE_WATCH",
+        "rootVe": 3832
+       }
+      },
+      "watchEndpoint": {
+       "videoId": "4t4AQ15yj1M",
+       "params": "qgMEbG9maboDCwjA3_jLh-eRq6wBugMPEg1SRG54MzJVZTBBQUEwugMLCI2AgOieyv2OnwG6AwsI5vHclMn1vIjjAboDCwi0yI6D0O7otfMBugMLCO2Swqa-hM2vsAG6AwoItIjDlZqVyq5iugMLCO2R7KnEhdXWnwG6AwsInq_ZkIXXmJqVAboDCgiO5sSGia2gkSS6AwsI_9TOhITk3IOrAboDCgj61Przyofp9ji6AwsIkuCU6_zim5zpAboDCgjqxePHxae8wgW6AwsIg5fNiNK-0vjcAboDCgiSkqPn38bztRO6AwoI9PKr5J-4iPdLugMLCI3Wj7b__q7p0wG6AwoI9vyN0oiG6Z8k6gMCEAHyAwUNFvAbPw%3D%3D",
+       "playerParams": "ygUEbG9maQ%3D%3D",
+       "watchEndpointSupportedOnesieConfig": {
+        "html5PlaybackOnesieConfig": {
+         "commonConfig": {
+          "url": "https://example.invalid/media"
+         }
+        }
+       }
+      }
+     },
+     "badges": [
+      {
+       "metadataBadgeRenderer": {
+        "icon": {
+         "iconType": "LIVE"
+        },
+        "style": "BADGE_STYLE_TYPE_LIVE_NOW",
+        "label": "LIVE"
+       }
+      },
+      {
+       "metadataBadgeRenderer": {
+        "icon": {
+         "iconType": "OUTLINE_BAG"
+        },
+        "style": "BADGE_STYLE_TYPE_SIMPLE",
+        "label": "22 products"
+       }
+      }
+     ],
+     "ownerBadges": [
+      {
+       "metadataBadgeRenderer": {
+        "icon": {
+         "iconType": "AUDIO_BADGE"
+        },
+        "style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST",
+        "tooltip": "Official Artist Channel",
+        "accessibilityData": {
+         "label": "Official Artist Channel"
+        }
+       }
+      }
+     ],
+     "ownerText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "shortBylineText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "showActionMenu": false,
+     "shortViewCountText": {
+      "runs": [
+       {
+        "text": "3.4K"
+       },
+       {
+        "text": " watching"
+       }
+      ],
+      "accessibility": {
+       "accessibilityData": {
+        "label": "3.4 thousand watching"
+       }
+      }
+     },
+     "channelThumbnailSupportedRenderers": {
+      "channelThumbnailWithLinkRenderer": {
+       "thumbnail": {
+        "thumbnails": [
+         {
+          "url": "https://yt3.ggpht.com/REcZL_LGu0DaDaC-G7VIbN0uE_5l-i_dw6ZvOETRnY3pRhUmfkOq6C1MLephPZkV4VSzQAhEi_4=s88-c-k-c0x00ffffff-no-rj",
+          "width": 68,
+          "height": 68
+         }
+        ]
+       },
+       "navigationEndpoint": {
+        "commandMetadata": {
+         "webCommandMetadata": {
+          "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+          "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+          "rootVe": 3611,
+          "apiUrl": "/youtubei/v1/browse"
+         }
+        },
+        "browseEndpoint": {
+         "browseId": "UCSJ4gkVC6NrvII8umztf0Ow"
+        }
+       },
+       "accessibility": {
+        "accessibilityData": {
+         "label": "Go to channel Lofi Girl"
+        }
+       }
+      }
+     },
+     "thumbnailOverlays": [
+      {
+       "thumbnailOverlayToggleButtonRenderer": {
+        "isToggled": false,
+        "untoggledIcon": {
+         "iconType": "WATCH_LATER"
+        },
+        "toggledIcon": {
+         "iconType": "CHECK"
+        },
+        "untoggledTooltip": "Watch later",
+        "toggledTooltip": "Added",
+        "untoggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true,
+           "apiUrl": "/youtubei/v1/browse/edit_playlist"
+          }
+         },
+         "playlistEditEndpoint": {
+          "playlistId": "WL",
+          "actions": [
+           {
+            "addedVideoId": "4t4AQ15yj1M",
+            "action": "ACTION_ADD_VIDEO"
+           }
+          ]
+         }
+        },
+        "toggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true,
+           "apiUrl": "/youtubei/v1/browse/edit_playlist"
+          }
+         },
+         "playlistEditEndpoint": {
+          "playlistId": "WL",
+          "actions": [
+           {
+            "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+            "removedVideoId": "4t4AQ15yj1M"
+           }
+          ]
+         }
+        },
+        "untoggledAccessibility": {
+         "accessibilityData": {
+          "label": "Watch later"
+         }
+        },
+        "toggledAccessibility": {
+         "accessibilityData": {
+          "label": "Added"
+         }
+        }
+       }
+      },
+      {
+       "thumbnailOverlayToggleButtonRenderer": {
+        "untoggledIcon": {
+         "iconType": "ADD_TO_QUEUE_TAIL"
+        },
+        "toggledIcon": {
+         "iconType": "PLAYLIST_ADD_CHECK"
+        },
+        "untoggledTooltip": "Add to queue",
+        "toggledTooltip": "Added",
+        "untoggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true
+          }
+         },
+         "signalServiceEndpoint": {
+          "signal": "CLIENT_SIGNAL",
+          "actions": [
+           {
+            "addToPlaylistCommand": {
+             "openMiniplayer": true,
+             "videoId": "4t4AQ15yj1M",
+             "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+             "onCreateListCommand": {
+              "commandMetadata": {
+               "webCommandMetadata": {
+                "sendPost": true,
+                "apiUrl": "/youtubei/v1/playlist/create"
+               }
+              },
+              "createPlaylistServiceEndpoint": {
+               "videoIds": [
+                "4t4AQ15yj1M"
+               ],
+               "params": "CAQ%3D"
+              }
+             },
+             "videoIds": [
+              "4t4AQ15yj1M"
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "untoggledAccessibility": {
+         "accessibilityData": {
+          "label": "Add to queue"
+         }
+        },
+        "toggledAccessibility": {
+         "accessibilityData": {
+          "label": "Added"
+         }
+        }
+       }
+      },
+      {
+       "thumbnailOverlayNowPlayingRenderer": {
+        "text": {
+         "runs": [
+          {
+           "text": "Now playing"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "thumbnailOverlayLoadingPreviewRenderer": {
+        "text": {
+         "runs": [
+          {
+           "text": "Keep hovering to play"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "detailedMetadataSnippets": [
+      {
+       "snippetText": {
+        "runs": [
+         {
+          "text": "Some Christmas memories stay with us forever. This year, "
+         },
+         {
+          "text": "Lofi",
+          "bold": true
+         },
+         {
+          "text": " Girl takes a trip down memory lane! Wearing the same outfit she ..."
+         }
+        ]
+       },
+       "snippetHoverText": {
+        "runs": [
+         {
+          "text": "From the video description"
+         }
+        ]
+       },
+       "maxOneLine": false
+      }
+     ],
+     "inlinePlaybackEndpoint": {
+      "commandMetadata": {
+       "webCommandMetadata": {
+        "url": "/watch?v=4t4AQ15yj1M&pp=YAHIAQGiBhUBAym6izxe1QsXE2ov2QvcM7LNX_M%3D",
+        "webPageType": "WEB_PAGE_TYPE_WATCH",
+        "rootVe": 3832
+       }
+      },
+      "watchEndpoint": {
+       "videoId": "4t4AQ15yj1M",
+       "params": "qgMEbG9maboDCwjA3_jLh-eRq6wBugMPEg1SRG54MzJVZTBBQUEwugMLCI2AgOieyv2OnwG6AwsI5vHclMn1vIjjAboDCwi0yI6D0O7otfMBugMLCO2Swqa-hM2vsAG6AwoItIjDlZqVyq5iugMLCO2R7KnEhdXWnwG6AwsInq_ZkIXXmJqVAboDCgiO5sSGia2gkSS6AwsI_9TOhITk3IOrAboDCgj61Przyofp9ji6AwsIkuCU6_zim5zpAboDCgjqxePHxae8wgW6AwsIg5fNiNK-0vjcAboDCgiSkqPn38bztRO6AwoI9PKr5J-4iPdLugMLCI3Wj7b__q7p0wG6AwoI9vyN0oiG6Z8k6gMCEAHyAwUNFvAbPw%3D%3D",
+       "playerParams": "YAHIAQGiBhUBAym6izxe1QsXE2ov2QvcM7LNX_M%3D",
+       "playerExtraUrlParams": [
+        {
+         "key": "inline",
+         "value": "1"
+        }
+       ],
+       "watchEndpointSupportedOnesieConfig": {
+        "html5PlaybackOnesieConfig": {
+         "commonConfig": {
+          "url": "https://example.invalid/media"
+         }
+        }
+       }
+      }
+     },
+     "searchVideoResultEntityKey": "Egs0dDRBUTE1eWoxTSDnAigB",
+     "avatar": {
+      "decoratedAvatarViewModel": {
+       "avatar": {
+        "avatarViewModel": {
+         "image": {
+          "sources": [
+           {
+            "url": "https://yt3.ggpht.com/REcZL_LGu0DaDaC-G7VIbN0uE_5l-i_dw6ZvOETRnY3pRhUmfkOq6C1MLephPZkV4VSzQAhEi_4=s88-c-k-c0x00ffffff-no-rj",
+            "width": 68,
+            "height": 68
+           }
+          ]
+         },
+         "avatarImageSize": "AVATAR_SIZE_M"
+        }
+       },
+       "a11yLabel": "Go to channel Lofi Girl",
+       "rendererContext": {
+        "commandContext": {
+         "onTap": {
+          "innertubeCommand": {
+           "commandMetadata": {
+            "webCommandMetadata": {
+             "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+             "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+             "rootVe": 3611,
+             "apiUrl": "/youtubei/v1/browse"
+            }
+           },
+           "browseEndpoint": {
+            "browseId": "UCSJ4gkVC6NrvII8umztf0Ow"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "videoRenderer": {
+     "videoId": "d3QQHqRmvH4",
+     "thumbnail": {
+      "thumbnails": [
+       {
+        "url": "https://example.invalid/media",
+        "width": 360,
+        "height": 202
+       },
+       {
+        "url": "https://example.invalid/media",
+        "width": 720,
+        "height": 404
+       }
+      ]
+     },
+     "title": {
+      "runs": [
+       {
+        "text": "The Christmas gift that started it all (animated clip)"
+       }
+      ],
+      "accessibility": {
+       "accessibilityData": {
+        "label": "The Christmas gift that started it all (animated clip) 1 minute, 13 seconds"
+       }
+      }
+     },
+     "longBylineText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "publishedTimeText": {
+      "simpleText": "3w ago"
+     },
+     "lengthText": {
+      "accessibility": {
+       "accessibilityData": {
+        "label": "1 minute, 13 seconds"
+       }
+      },
+      "simpleText": "1:13"
+     },
+     "viewCountText": {
+      "simpleText": "162,314 views"
+     },
+     "navigationEndpoint": {
+      "commandMetadata": {
+       "webCommandMetadata": {
+        "url": "/watch?v=d3QQHqRmvH4&pp=ygUEbG9maQ%3D%3D",
+        "webPageType": "WEB_PAGE_TYPE_WATCH",
+        "rootVe": 3832
+       }
+      },
+      "watchEndpoint": {
+       "videoId": "d3QQHqRmvH4",
+       "params": "8gMFDRbwGz8%3D",
+       "playerParams": "ygUEbG9maQ%3D%3D",
+       "watchEndpointSupportedOnesieConfig": {
+        "html5PlaybackOnesieConfig": {
+         "commonConfig": {
+          "url": "https://example.invalid/media"
+         }
+        }
+       }
+      }
+     },
+     "badges": [
+      {
+       "metadataBadgeRenderer": {
+        "style": "BADGE_STYLE_TYPE_MEDIA",
+        "label": "4K"
+       }
+      }
+     ],
+     "ownerBadges": [
+      {
+       "metadataBadgeRenderer": {
+        "icon": {
+         "iconType": "AUDIO_BADGE"
+        },
+        "style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST",
+        "tooltip": "Official Artist Channel",
+        "accessibilityData": {
+         "label": "Official Artist Channel"
+        }
+       }
+      }
+     ],
+     "ownerText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "shortBylineText": {
+      "runs": [
+       {
+        "text": "Lofi Girl",
+        "navigationEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+           "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+           "rootVe": 3611,
+           "apiUrl": "/youtubei/v1/browse"
+          }
+         },
+         "browseEndpoint": {
+          "browseId": "UCSJ4gkVC6NrvII8umztf0Ow",
+          "canonicalBaseUrl": "/channel/UCSJ4gkVC6NrvII8umztf0Ow"
+         }
+        }
+       }
+      ]
+     },
+     "showActionMenu": false,
+     "shortViewCountText": {
+      "accessibility": {
+       "accessibilityData": {
+        "label": "162 thousand views"
+       }
+      },
+      "simpleText": "162K"
+     },
+     "channelThumbnailSupportedRenderers": {
+      "channelThumbnailWithLinkRenderer": {
+       "thumbnail": {
+        "thumbnails": [
+         {
+          "url": "https://yt3.ggpht.com/REcZL_LGu0DaDaC-G7VIbN0uE_5l-i_dw6ZvOETRnY3pRhUmfkOq6C1MLephPZkV4VSzQAhEi_4=s88-c-k-c0x00ffffff-no-rj",
+          "width": 68,
+          "height": 68
+         }
+        ]
+       },
+       "navigationEndpoint": {
+        "commandMetadata": {
+         "webCommandMetadata": {
+          "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+          "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+          "rootVe": 3611,
+          "apiUrl": "/youtubei/v1/browse"
+         }
+        },
+        "browseEndpoint": {
+         "browseId": "UCSJ4gkVC6NrvII8umztf0Ow"
+        }
+       },
+       "accessibility": {
+        "accessibilityData": {
+         "label": "Go to channel Lofi Girl"
+        }
+       }
+      }
+     },
+     "thumbnailOverlays": [
+      {
+       "thumbnailOverlayTimeStatusRenderer": {
+        "text": {
+         "accessibility": {
+          "accessibilityData": {
+           "label": "1 minute, 13 seconds"
+          }
+         },
+         "simpleText": "1:13"
+        },
+        "style": "DEFAULT"
+       }
+      },
+      {
+       "thumbnailOverlayToggleButtonRenderer": {
+        "isToggled": false,
+        "untoggledIcon": {
+         "iconType": "WATCH_LATER"
+        },
+        "toggledIcon": {
+         "iconType": "CHECK"
+        },
+        "untoggledTooltip": "Watch later",
+        "toggledTooltip": "Added",
+        "untoggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true,
+           "apiUrl": "/youtubei/v1/browse/edit_playlist"
+          }
+         },
+         "playlistEditEndpoint": {
+          "playlistId": "WL",
+          "actions": [
+           {
+            "addedVideoId": "d3QQHqRmvH4",
+            "action": "ACTION_ADD_VIDEO"
+           }
+          ]
+         }
+        },
+        "toggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true,
+           "apiUrl": "/youtubei/v1/browse/edit_playlist"
+          }
+         },
+         "playlistEditEndpoint": {
+          "playlistId": "WL",
+          "actions": [
+           {
+            "action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID",
+            "removedVideoId": "d3QQHqRmvH4"
+           }
+          ]
+         }
+        },
+        "untoggledAccessibility": {
+         "accessibilityData": {
+          "label": "Watch later"
+         }
+        },
+        "toggledAccessibility": {
+         "accessibilityData": {
+          "label": "Added"
+         }
+        }
+       }
+      },
+      {
+       "thumbnailOverlayToggleButtonRenderer": {
+        "untoggledIcon": {
+         "iconType": "ADD_TO_QUEUE_TAIL"
+        },
+        "toggledIcon": {
+         "iconType": "PLAYLIST_ADD_CHECK"
+        },
+        "untoggledTooltip": "Add to queue",
+        "toggledTooltip": "Added",
+        "untoggledServiceEndpoint": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "sendPost": true
+          }
+         },
+         "signalServiceEndpoint": {
+          "signal": "CLIENT_SIGNAL",
+          "actions": [
+           {
+            "addToPlaylistCommand": {
+             "openMiniplayer": true,
+             "videoId": "d3QQHqRmvH4",
+             "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+             "onCreateListCommand": {
+              "commandMetadata": {
+               "webCommandMetadata": {
+                "sendPost": true,
+                "apiUrl": "/youtubei/v1/playlist/create"
+               }
+              },
+              "createPlaylistServiceEndpoint": {
+               "videoIds": [
+                "d3QQHqRmvH4"
+               ],
+               "params": "CAQ%3D"
+              }
+             },
+             "videoIds": [
+              "d3QQHqRmvH4"
+             ]
+            }
+           }
+          ]
+         }
+        },
+        "untoggledAccessibility": {
+         "accessibilityData": {
+          "label": "Add to queue"
+         }
+        },
+        "toggledAccessibility": {
+         "accessibilityData": {
+          "label": "Added"
+         }
+        }
+       }
+      },
+      {
+       "thumbnailOverlayNowPlayingRenderer": {
+        "text": {
+         "runs": [
+          {
+           "text": "Now playing"
+          }
+         ]
+        }
+       }
+      },
+      {
+       "thumbnailOverlayLoadingPreviewRenderer": {
+        "text": {
+         "runs": [
+          {
+           "text": "Keep hovering to play"
+          }
+         ]
+        }
+       }
+      }
+     ],
+     "richThumbnail": {
+      "movingThumbnailRenderer": {
+       "movingThumbnailDetails": {
+        "thumbnails": [
+         {
+          "url": "https://example.invalid/media",
+          "width": 320,
+          "height": 180
+         }
+        ],
+        "logAsMovingThumbnail": true
+       },
+       "enableHoveredLogging": true,
+       "enableOverlay": true
+      }
+     },
+     "detailedMetadataSnippets": [
+      {
+       "snippetText": {
+        "runs": [
+         {
+          "text": "This winter, we're walking down memory lane. A flashback to one of the happiest memories of Jade's childhood, the moment she ..."
+         }
+        ]
+       },
+       "snippetHoverText": {
+        "runs": [
+         {
+          "text": "From the video description"
+         }
+        ]
+       },
+       "maxOneLine": false
+      }
+     ],
+     "inlinePlaybackEndpoint": {
+      "commandMetadata": {
+       "webCommandMetadata": {
+        "url": "/watch?v=d3QQHqRmvH4&pp=YAHIAQGiBhUBAym6iwIAA5WgPSQz4p5oZR1LPMc%3D",
+        "webPageType": "WEB_PAGE_TYPE_WATCH",
+        "rootVe": 3832
+       }
+      },
+      "watchEndpoint": {
+       "videoId": "d3QQHqRmvH4",
+       "params": "8gMFDRbwGz8%3D",
+       "playerParams": "YAHIAQGiBhUBAym6iwIAA5WgPSQz4p5oZR1LPMc%3D",
+       "playerExtraUrlParams": [
+        {
+         "key": "inline",
+         "value": "1"
+        }
+       ],
+       "watchEndpointSupportedOnesieConfig": {
+        "html5PlaybackOnesieConfig": {
+         "commonConfig": {
+          "url": "https://example.invalid/media"
+         }
+        }
+       }
+      }
+     },
+     "searchVideoResultEntityKey": "EgtkM1FRSHFSbXZINCDnAigB",
+     "avatar": {
+      "decoratedAvatarViewModel": {
+       "avatar": {
+        "avatarViewModel": {
+         "image": {
+          "sources": [
+           {
+            "url": "https://yt3.ggpht.com/REcZL_LGu0DaDaC-G7VIbN0uE_5l-i_dw6ZvOETRnY3pRhUmfkOq6C1MLephPZkV4VSzQAhEi_4=s88-c-k-c0x00ffffff-no-rj",
+            "width": 68,
+            "height": 68
+           }
+          ]
+         },
+         "avatarImageSize": "AVATAR_SIZE_M"
+        }
+       },
+       "a11yLabel": "Go to channel Lofi Girl",
+       "rendererContext": {
+        "commandContext": {
+         "onTap": {
+          "innertubeCommand": {
+           "commandMetadata": {
+            "webCommandMetadata": {
+             "url": "/channel/UCSJ4gkVC6NrvII8umztf0Ow",
+             "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+             "rootVe": 3611,
+             "apiUrl": "/youtubei/v1/browse"
+            }
+           },
+           "browseEndpoint": {
+            "browseId": "UCSJ4gkVC6NrvII8umztf0Ow"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "reelShelfRenderer": {
+     "items": [
+      {
+       "shortsLockupViewModel": {
+        "entityId": "shorts-shelf-item-QIA-Oty8atE",
+        "accessibilityText": "oh no, it took me straight to my bed... oh noooo..., 40 thousand views - play Short",
+        "onTap": {
+         "innertubeCommand": {
+          "commandMetadata": {
+           "webCommandMetadata": {
+            "url": "/shorts/QIA-Oty8atE",
+            "webPageType": "WEB_PAGE_TYPE_SHORTS",
+            "rootVe": 37414
+           }
+          },
+          "reelWatchEndpoint": {
+           "videoId": "QIA-Oty8atE",
+           "playerParams": "8AEBoAMIyAMyuAQUogYVAQMpuotLnMWNZJDRyFXdcDE458z-kAcC",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://example.invalid/media",
+              "width": 720,
+              "height": 1280
+             }
+            ],
+            "isOriginalAspectRatio": true
+           },
+           "overlay": {
+            "reelPlayerOverlayRenderer": {
+             "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS",
+             "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED"
+            }
+           },
+           "params": "CBQwAkoOCgYiBGxvZmkSBGxvZmm6ARhVQ1NKNGdrVkM2TnJ2SUk4dW16dGYwT3c%3D",
+           "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+           "sequenceParams": "CgtRSUEtT3R5OGF0RSrsBAoNCgtRSUEtT3R5OGF0RQoNCgs4UHBOYkRVbGl4MAoNCgtLa2dKMzRvTmRlQQoNCgtXNUZlaWhVNDNvYwoNCgt6T21QRl9aOFpTOAoNCgtQbzF1T2ZWTHdPNAoNCgtoQ3FUV1llYWhWOAoNCgtUU2ZLUEJRWUo4SQoNCgstak94ZkV3aWZpcwoNCgtSbW9NaXRkZFdlawoNCgt4dEd4b1F1U0thRQoNCgtaOWFPMU83VTdGcwoNCgtQb0pmSWs4WDJlSQoNCgtGeHpYM0EyS0c2SQoNCgttTS1wc0c2ZXJ0cwoNCgtJbHEzV3R1QVVsYwoNCgtoTzFSdHVrQ0FEZwoNCgtXN3hOelYtb0NDVQoNCgttU1NYckRmODVuSQoNCgtWb285dzVTRndpSQoNCgtfZ0xuVmJleEtyMAoNCgtSajl4eFZxU1VYawoNCgtwSWZEWHY4b2RKWQoNCgt6UWJkd3pHaHNlMAoNCgtDMFNUa05WQ2hMSQoNCgtHWVFlN2FyV1R0RQoNCgtvN3JnS1lJMUt6bwoNCgtGVk1tVkRscUxJWQoNCgtWcXBSQTc2bW92QQoNCgsyUGlObS14dFhJRQoNCgtsV2ZhX0hndjQyRQoNCgt3YWtzWGtTX09jUQoNCgtnWlAzRWpkbkYxNAoNCgszSmt3N2ZlVVhpZwoNCgtIb2JTYnBGX3ozawoNCgt5dkFoZi0zcS11cwoNCgtlY3RHYU5YZ2w5bwoNCgtyS0ZzN3libTZISQoNCgtkd2ZiN3U2TWNZbwoNCgtmMHFHTk9xMG1vMBAAGBQiDgoGIgRsb2ZpEgRsb2ZpaAFw____________AaoBBggoGgIYAdoB4AsKBGxvZmkSBWVuLVVTGo0ECoAEAADXvAAAD70AAH49AACSvQAADD0AALS9AAD8PQAAHD0AABk8AACOPAAAkz0AANU9AADtvAAA97wAACs9AAADPgAA1rwAAH49AACTvQAACT4AAMs8AAAOuwAAAb0AAGM9AACLvQAA4r0AALO9AAD3PAAAOr0AAD87AACcuwAAhr0AADg9AAAavAAAK74AAG49AABEPAAAGj0AACq9AACCuwAAur0AAHO9AAAePQAAmDwAAKg7AAAcPAAA_LsAABa-AAD2PQAAjTsAAK-9AACJPQAAgr4AAFK9AAAxvQAAHD0AANQ8AABHPQAA1j0AADI9AAC3vQAA1rsAADQ7AAAQvgAAWT0AAPa9AAD-PAAA6TwAAA29AACIvQAAnT0AAGM9AACZPQAA0DwAAAk-AAC0vQAAy70AAKU9AABnvQAATL0AAG08AAAjPQAAlj0AAES-AAA7vAAA0r0AALC9AACSPQAAAD4AAIS9AAA4vgAADT0AAMY8AAAWvQAAML0AAGE9AACVvQAAUb4AALk9AADqvgAAGr4AAPw9AACCPQAAiTwAAF89AAAsPgAAED4AAIa7AACTPQAAK7wAAOg9AAC-vQAAXL0AAJ29AACkvQAAc70AAIe9AAA7OwAAwLwAAKQ9AACEPQAA67wAAKo7AADvPQAAFz0AANE8AAANvQAAgTwYNyACQgQIABABIg0KCzFVVjJGVWEzSi1JIg0KC0NuWlJ2elhXakdFIg0KC3JsMmhFZktYRV9BIg0KC3lrb3VKQ2hXcnNjIg0KC2E5VTN0MkNvYlJjIg0KC1FMVFI1a2Z6TVg0Ig0KC01lelpTRTYxRC1rIg0KC3pRS3BoSG93M013Ig0KCzJTU0F0NDBmN24wIg0KC2JjbWFiT1RnSkZjIg0KC1dwUkdCRlZGejYwIg0KCzRGLTRZY2Y5SHNZIg0KC2JrS3NPVERlN3pFIg0KC1BRTlpHSTNHdXkwIg0KC21SYUZIWVRqQ0FVIg0KC3hqQ19oMzA4S0VVIg0KC2tka3djTThtS1Z3Ig0KC2lmZG42aXh6bEgwIg0KC0tuU1RLSEd6aF9JIg0KC0Q5WFlDRU4ybDc4Ig0KC1lSV21DTndpR0hVIg0KC21YbkdTYU5XanBRIg0KC0hZUW5WV3JINDBJIg0KC2dxRjYwVTNIb3FjIg0KC3FaRG9qYWxwVkF3Ig0KC1VYbzR3S3Y5d2FZIg0KC1VWbFpBTDVDOUZZIg0KC3J2WDdpRkFUcHdvIg0KC2JfZE5QamxKNWVFKo0ECoAEAACXPQAAGL0AAPu8AABePQAAxL4AAOi9AACKvQAAHj0AABa9AAC9vgAANjwAAKC9AADpOwAAlzsAAC09AACkvAAAtz0AAPA7AADnPQAA1z0AACC9AACdPQAAqLsAAMe9AAAZPQAA5b0AAK08AABcvQAA_bsAALK9AACNuwAAXDwAAHW8AACpPQAAt7wAAAA8AAAIPgAAnTwAAAE9AAD0uwAAwT0AAE09AAAQvQAAPL0AAM49AADyvAAAzDwAAPY7AAD4uwAAPbwAACo8AADIOgAANL4AADi9AAC3PAAAHj0AAFC8AABJvQAAEr0AALK8AAAJPQAAYr0AAM49AADEPAAAmT0AADi9AACTPgAAorwAAE69AADXvQAAJT0AADY8AAAlvQAAYj0AANk9AACrvAAAhDwAAAQ9AADKvAAAqD0AAKC7AAAJvgAAxL0AAAC9AABxvQAAq70AAEo-AAClPQAA4j0AAKK9AADjvAAANL0AAKS9AABlvQAAezwAAOs9AABtvQAAybwAAK89AACkvQAA4DwAAKq9AABOPQAA9D0AAD09AACMvAAA-LwAACU-AACuPQAADr4AAMq9AABrvQAAOz0AADI8AADnPQAAIj0AAGS-AACNPQAACbwAAPm9AAC7uwAADT4AAHG9AABHvQAA_bwAAMM9AABNvQAAWT0YNiACQgQIABAB",
+           "ustreamerConfig": "CAw="
+          }
+         }
+        },
+        "badge": {
+         "badgeViewModel": {
+          "badgeText": "New",
+          "badgeStyle": "BADGE_OVERLAY_WHITE",
+          "accessibilityLabel": "New",
+          "loggingDirectives": {
+           "visibility": {
+            "types": "12"
+           },
+           "gestures": {
+            "types": "2"
+           }
+          }
+         }
+        },
+        "inlinePlayerData": {
+         "onVisible": {
+          "innertubeCommand": {
+           "commandMetadata": {
+            "webCommandMetadata": {
+             "url": "/watch?v=QIA-Oty8atE&pp=YAHIAQHwAQG6AwIYAqIGFQEDKbqLBj2iL_YpnN2IFSGuu8hF_ZAHAg%3D%3D",
+             "webPageType": "WEB_PAGE_TYPE_WATCH",
+             "rootVe": 3832
+            }
+           },
+           "watchEndpoint": {
+            "videoId": "QIA-Oty8atE",
+            "playerParams": "YAHIAQHwAQG6AwIYAqIGFQEDKbqLBj2iL_YpnN2IFSGuu8hF_ZAHAg%3D%3D",
+            "playerExtraUrlParams": [
+             {
+              "key": "inline",
+              "value": "1"
+             }
+            ],
+            "watchEndpointSupportedOnesieConfig": {
+             "html5PlaybackOnesieConfig": {
+              "commonConfig": {
+               "url": "https://example.invalid/media"
+              }
+             }
+            }
+           }
+          }
+         },
+         "maxPlaybackLengthSec": 0,
+         "enableAudioControl": true
+        },
+        "menuOnTap": {
+         "innertubeCommand": {
+          "showSheetCommand": {
+           "panelLoadingStrategy": {
+            "inlineContent": {
+             "sheetViewModel": {
+              "content": {
+               "listViewModel": {
+                "listItems": [
+                 {
+                  "listItemViewModel": {
+                   "title": {
+                    "content": "Add to queue"
+                   },
+                   "leadingImage": {
+                    "sources": [
+                     {
+                      "clientResource": {
+                       "imageName": "ADD_TO_QUEUE_TAIL"
+                      }
+                     }
+                    ]
+                   },
+                   "rendererContext": {
+                    "commandContext": {
+                     "onTap": {
+                      "innertubeCommand": {
+                       "commandMetadata": {
+                        "webCommandMetadata": {
+                         "sendPost": true
+                        }
+                       },
+                       "signalServiceEndpoint": {
+                        "signal": "CLIENT_SIGNAL",
+                        "actions": [
+                         {
+                          "addToPlaylistCommand": {
+                           "openMiniplayer": true,
+                           "videoId": "QIA-Oty8atE",
+                           "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                           "onCreateListCommand": {
+                            "commandMetadata": {
+                             "webCommandMetadata": {
+                              "sendPost": true,
+                              "apiUrl": "/youtubei/v1/playlist/create"
+                             }
+                            },
+                            "createPlaylistServiceEndpoint": {
+                             "videoIds": [
+                              "QIA-Oty8atE"
+                             ],
+                             "params": "CAQ%3D"
+                            }
+                           },
+                           "videoIds": [
+                            "QIA-Oty8atE"
+                           ],
+                           "videoCommand": {
+                            "commandMetadata": {
+                             "webCommandMetadata": {
+                              "url": "/watch?v=QIA-Oty8atE",
+                              "webPageType": "WEB_PAGE_TYPE_WATCH",
+                              "rootVe": 3832
+                             }
+                            },
+                            "watchEndpoint": {
+                             "videoId": "QIA-Oty8atE",
+                             "watchEndpointSupportedOnesieConfig": {
+                              "html5PlaybackOnesieConfig": {
+                               "commonConfig": {
+                                "url": "https://example.invalid/media"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          }
+                         }
+                        ]
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "listItemViewModel": {
+                   "title": {
+                    "content": "Send feedback"
+                   },
+                   "leadingImage": {
+                    "sources": [
+                     {
+                      "clientResource": {
+                       "imageName": "FEEDBACK"
+                      }
+                     }
+                    ]
+                   },
+                   "rendererContext": {
+                    "commandContext": {
+                     "onTap": {
+                      "innertubeCommand": {
+                       "commandMetadata": {
+                        "webCommandMetadata": {
+                         "ignoreNavigation": true
+                        }
+                       },
+                       "userFeedbackEndpoint": {
+                        "additionalDatas": [
+                         {
+                          "userFeedbackEndpointProductSpecificValueData": {
+                           "key": "video_id",
+                           "value": "QIA-Oty8atE"
+                          }
+                         },
+                         {
+                          "userFeedbackEndpointProductSpecificValueData": {
+                           "key": "lockup",
+                           "value": "shelf"
+                          }
+                         }
+                        ]
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 }
+                ]
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "indexInCollection": 0,
+        "menuOnTapA11yLabel": "More actions",
+        "overlayMetadata": {
+         "primaryText": {
+          "content": "oh no, it took me straight to my bed... oh noooo..."
+         },
+         "secondaryText": {
+          "content": "40K views"
+         }
+        },
+        "thumbnailViewModel": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "url": "https://example.invalid/media",
+             "width": 405,
+             "height": 720
+            },
+            {
+             "url": "https://example.invalid/media",
+             "width": 405,
+             "height": 608
+            }
+           ]
+          }
+         }
+        },
+        "stackedFrameData": {},
+        "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN",
+        "loggingDirectives": {
+         "visibility": {
+          "types": "12"
+         },
+         "gestures": {
+          "types": "2"
+         },
+         "useGreenPath": true
+        }
+       }
+      },
+      {
+       "shortsLockupViewModel": {
+        "entityId": "shorts-shelf-item-8PpNbDUlix0",
+        "accessibilityText": "share your perfect book + location combo 👇#booktube #reading #readingbook, 21 thousand views - play Short",
+        "onTap": {
+         "innertubeCommand": {
+          "commandMetadata": {
+           "webCommandMetadata": {
+            "url": "/shorts/8PpNbDUlix0",
+            "webPageType": "WEB_PAGE_TYPE_SHORTS",
+            "rootVe": 37414
+           }
+          },
+          "reelWatchEndpoint": {
+           "videoId": "8PpNbDUlix0",
+           "playerParams": "8AEBoAMIyAMyuAQUogYVAQMpuovz0WhPy7ihzdSkBO80PmCFkAcC",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://example.invalid/media",
+              "width": 1080,
+              "height": 1920
+             }
+            ],
+            "isOriginalAspectRatio": true
+           },
+           "overlay": {
+            "reelPlayerOverlayRenderer": {
+             "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS",
+             "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED"
+            }
+           },
+           "params": "CBQwAkoOCgYiBGxvZmkSBGxvZmm6ARhVQ1NKNGdrVkM2TnJ2SUk4dW16dGYwT3c%3D",
+           "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+           "sequenceParams": "Cgs4UHBOYkRVbGl4MCrsBAoNCgtRSUEtT3R5OGF0RQoNCgs4UHBOYkRVbGl4MAoNCgtLa2dKMzRvTmRlQQoNCgtXNUZlaWhVNDNvYwoNCgt6T21QRl9aOFpTOAoNCgtQbzF1T2ZWTHdPNAoNCgtoQ3FUV1llYWhWOAoNCgtUU2ZLUEJRWUo4SQoNCgstak94ZkV3aWZpcwoNCgtSbW9NaXRkZFdlawoNCgt4dEd4b1F1U0thRQoNCgtaOWFPMU83VTdGcwoNCgtQb0pmSWs4WDJlSQoNCgtGeHpYM0EyS0c2SQoNCgttTS1wc0c2ZXJ0cwoNCgtJbHEzV3R1QVVsYwoNCgtoTzFSdHVrQ0FEZwoNCgtXN3hOelYtb0NDVQoNCgttU1NYckRmODVuSQoNCgtWb285dzVTRndpSQoNCgtfZ0xuVmJleEtyMAoNCgtSajl4eFZxU1VYawoNCgtwSWZEWHY4b2RKWQoNCgt6UWJkd3pHaHNlMAoNCgtDMFNUa05WQ2hMSQoNCgtHWVFlN2FyV1R0RQoNCgtvN3JnS1lJMUt6bwoNCgtGVk1tVkRscUxJWQoNCgtWcXBSQTc2bW92QQoNCgsyUGlObS14dFhJRQoNCgtsV2ZhX0hndjQyRQoNCgt3YWtzWGtTX09jUQoNCgtnWlAzRWpkbkYxNAoNCgszSmt3N2ZlVVhpZwoNCgtIb2JTYnBGX3ozawoNCgt5dkFoZi0zcS11cwoNCgtlY3RHYU5YZ2w5bwoNCgtyS0ZzN3libTZISQoNCgtkd2ZiN3U2TWNZbwoNCgtmMHFHTk9xMG1vMBABGBQiDgoGIgRsb2ZpEgRsb2ZpaAFw____________AaoBBggnGgIYAdoB4AsKBGxvZmkSBWVuLVVTGo0ECoAEAADXvAAAD70AAH49AACSvQAADD0AALS9AAD8PQAAHD0AABk8AACOPAAAkz0AANU9AADtvAAA97wAACs9AAADPgAA1rwAAH49AACTvQAACT4AAMs8AAAOuwAAAb0AAGM9AACLvQAA4r0AALO9AAD3PAAAOr0AAD87AACcuwAAhr0AADg9AAAavAAAK74AAG49AABEPAAAGj0AACq9AACCuwAAur0AAHO9AAAePQAAmDwAAKg7AAAcPAAA_LsAABa-AAD2PQAAjTsAAK-9AACJPQAAgr4AAFK9AAAxvQAAHD0AANQ8AABHPQAA1j0AADI9AAC3vQAA1rsAADQ7AAAQvgAAWT0AAPa9AAD-PAAA6TwAAA29AACIvQAAnT0AAGM9AACZPQAA0DwAAAk-AAC0vQAAy70AAKU9AABnvQAATL0AAG08AAAjPQAAlj0AAES-AAA7vAAA0r0AALC9AACSPQAAAD4AAIS9AAA4vgAADT0AAMY8AAAWvQAAML0AAGE9AACVvQAAUb4AALk9AADqvgAAGr4AAPw9AACCPQAAiTwAAF89AAAsPgAAED4AAIa7AACTPQAAK7wAAOg9AAC-vQAAXL0AAJ29AACkvQAAc70AAIe9AAA7OwAAwLwAAKQ9AACEPQAA67wAAKo7AADvPQAAFz0AANE8AAANvQAAgTwYNyACQgQIABABIg0KCzFVVjJGVWEzSi1JIg0KC0NuWlJ2elhXakdFIg0KC3JsMmhFZktYRV9BIg0KC3lrb3VKQ2hXcnNjIg0KC2E5VTN0MkNvYlJjIg0KC1FMVFI1a2Z6TVg0Ig0KC01lelpTRTYxRC1rIg0KC3pRS3BoSG93M013Ig0KCzJTU0F0NDBmN24wIg0KC2JjbWFiT1RnSkZjIg0KC1dwUkdCRlZGejYwIg0KCzRGLTRZY2Y5SHNZIg0KC2JrS3NPVERlN3pFIg0KC1BRTlpHSTNHdXkwIg0KC21SYUZIWVRqQ0FVIg0KC3hqQ19oMzA4S0VVIg0KC2tka3djTThtS1Z3Ig0KC2lmZG42aXh6bEgwIg0KC0tuU1RLSEd6aF9JIg0KC0Q5WFlDRU4ybDc4Ig0KC1lSV21DTndpR0hVIg0KC21YbkdTYU5XanBRIg0KC0hZUW5WV3JINDBJIg0KC2dxRjYwVTNIb3FjIg0KC3FaRG9qYWxwVkF3Ig0KC1VYbzR3S3Y5d2FZIg0KC1VWbFpBTDVDOUZZIg0KC3J2WDdpRkFUcHdvIg0KC2JfZE5QamxKNWVFKo0ECoAEAACXPQAAGL0AAPu8AABePQAAxL4AAOi9AACKvQAAHj0AABa9AAC9vgAANjwAAKC9AADpOwAAlzsAAC09AACkvAAAtz0AAPA7AADnPQAA1z0AACC9AACdPQAAqLsAAMe9AAAZPQAA5b0AAK08AABcvQAA_bsAALK9AACNuwAAXDwAAHW8AACpPQAAt7wAAAA8AAAIPgAAnTwAAAE9AAD0uwAAwT0AAE09AAAQvQAAPL0AAM49AADyvAAAzDwAAPY7AAD4uwAAPbwAACo8AADIOgAANL4AADi9AAC3PAAAHj0AAFC8AABJvQAAEr0AALK8AAAJPQAAYr0AAM49AADEPAAAmT0AADi9AACTPgAAorwAAE69AADXvQAAJT0AADY8AAAlvQAAYj0AANk9AACrvAAAhDwAAAQ9AADKvAAAqD0AAKC7AAAJvgAAxL0AAAC9AABxvQAAq70AAEo-AAClPQAA4j0AAKK9AADjvAAANL0AAKS9AABlvQAAezwAAOs9AABtvQAAybwAAK89AACkvQAA4DwAAKq9AABOPQAA9D0AAD09AACMvAAA-LwAACU-AACuPQAADr4AAMq9AABrvQAAOz0AADI8AADnPQAAIj0AAGS-AACNPQAACbwAAPm9AAC7uwAADT4AAHG9AABHvQAA_bwAAMM9AABNvQAAWT0YNiACQgQIABAB",
+           "ustreamerConfig": "CAw="
+          }
+         }
+        },
+        "badge": {
+         "badgeViewModel": {
+          "badgeText": "New",
+          "badgeStyle": "BADGE_OVERLAY_WHITE",
+          "accessibilityLabel": "New",
+          "loggingDirectives": {
+           "visibility": {
+            "types": "12"
+           },
+           "gestures": {
+            "types": "2"
+           }
+          }
+         }
+        },
+        "inlinePlayerData": {
+         "onVisible": {
+          "innertubeCommand": {
+           "commandMetadata": {
+            "webCommandMetadata": {
+             "url": "/watch?v=8PpNbDUlix0&pp=YAHIAQHwAQG6AwIYAqIGFQEDKbqLcqkqtftXzp12HG2RbAh7ZpAHAg%3D%3D",
+             "webPageType": "WEB_PAGE_TYPE_WATCH",
+             "rootVe": 3832
+            }
+           },
+           "watchEndpoint": {
+            "videoId": "8PpNbDUlix0",
+            "playerParams": "YAHIAQHwAQG6AwIYAqIGFQEDKbqLcqkqtftXzp12HG2RbAh7ZpAHAg%3D%3D",
+            "playerExtraUrlParams": [
+             {
+              "key": "inline",
+              "value": "1"
+             }
+            ],
+            "watchEndpointSupportedOnesieConfig": {
+             "html5PlaybackOnesieConfig": {
+              "commonConfig": {
+               "url": "https://example.invalid/media"
+              }
+             }
+            }
+           }
+          }
+         },
+         "maxPlaybackLengthSec": 0,
+         "enableAudioControl": true
+        },
+        "menuOnTap": {
+         "innertubeCommand": {
+          "showSheetCommand": {
+           "panelLoadingStrategy": {
+            "inlineContent": {
+             "sheetViewModel": {
+              "content": {
+               "listViewModel": {
+                "listItems": [
+                 {
+                  "listItemViewModel": {
+                   "title": {
+                    "content": "Add to queue"
+                   },
+                   "leadingImage": {
+                    "sources": [
+                     {
+                      "clientResource": {
+                       "imageName": "ADD_TO_QUEUE_TAIL"
+                      }
+                     }
+                    ]
+                   },
+                   "rendererContext": {
+                    "commandContext": {
+                     "onTap": {
+                      "innertubeCommand": {
+                       "commandMetadata": {
+                        "webCommandMetadata": {
+                         "sendPost": true
+                        }
+                       },
+                       "signalServiceEndpoint": {
+                        "signal": "CLIENT_SIGNAL",
+                        "actions": [
+                         {
+                          "addToPlaylistCommand": {
+                           "openMiniplayer": true,
+                           "videoId": "8PpNbDUlix0",
+                           "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                           "onCreateListCommand": {
+                            "commandMetadata": {
+                             "webCommandMetadata": {
+                              "sendPost": true,
+                              "apiUrl": "/youtubei/v1/playlist/create"
+                             }
+                            },
+                            "createPlaylistServiceEndpoint": {
+                             "videoIds": [
+                              "8PpNbDUlix0"
+                             ],
+                             "params": "CAQ%3D"
+                            }
+                           },
+                           "videoIds": [
+                            "8PpNbDUlix0"
+                           ],
+                           "videoCommand": {
+                            "commandMetadata": {
+                             "webCommandMetadata": {
+                              "url": "/watch?v=8PpNbDUlix0",
+                              "webPageType": "WEB_PAGE_TYPE_WATCH",
+                              "rootVe": 3832
+                             }
+                            },
+                            "watchEndpoint": {
+                             "videoId": "8PpNbDUlix0",
+                             "watchEndpointSupportedOnesieConfig": {
+                              "html5PlaybackOnesieConfig": {
+                               "commonConfig": {
+                                "url": "https://example.invalid/media"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          }
+                         }
+                        ]
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "listItemViewModel": {
+                   "title": {
+                    "content": "Send feedback"
+                   },
+                   "leadingImage": {
+                    "sources": [
+                     {
+                      "clientResource": {
+                       "imageName": "FEEDBACK"
+                      }
+                     }
+                    ]
+                   },
+                   "rendererContext": {
+                    "commandContext": {
+                     "onTap": {
+                      "innertubeCommand": {
+                       "commandMetadata": {
+                        "webCommandMetadata": {
+                         "ignoreNavigation": true
+                        }
+                       },
+                       "userFeedbackEndpoint": {
+                        "additionalDatas": [
+                         {
+                          "userFeedbackEndpointProductSpecificValueData": {
+                           "key": "video_id",
+                           "value": "8PpNbDUlix0"
+                          }
+                         },
+                         {
+                          "userFeedbackEndpointProductSpecificValueData": {
+                           "key": "lockup",
+                           "value": "shelf"
+                          }
+                         }
+                        ]
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 }
+                ]
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "indexInCollection": 0,
+        "menuOnTapA11yLabel": "More actions",
+        "overlayMetadata": {
+         "primaryText": {
+          "content": "share your perfect book + location combo 👇#booktube #reading #readingbook"
+         },
+         "secondaryText": {
+          "content": "21K views"
+         }
+        },
+        "thumbnailViewModel": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "url": "https://example.invalid/media",
+             "width": 405,
+             "height": 720
+            },
+            {
+             "url": "https://example.invalid/media",
+             "width": 405,
+             "height": 608
+            }
+           ]
+          }
+         }
+        },
+        "stackedFrameData": {},
+        "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN",
+        "loggingDirectives": {
+         "visibility": {
+          "types": "12"
+         },
+         "gestures": {
+          "types": "2"
+         },
+         "useGreenPath": true
+        }
+       }
+      },
+      {
+       "shortsLockupViewModel": {
+        "entityId": "shorts-shelf-item-KkgJ34oNdeA",
+        "accessibilityText": "ouch?? #ouch #turnyourphone #studygram, 57 thousand views - play Short",
+        "onTap": {
+         "innertubeCommand": {
+          "commandMetadata": {
+           "webCommandMetadata": {
+            "url": "/shorts/KkgJ34oNdeA",
+            "webPageType": "WEB_PAGE_TYPE_SHORTS",
+            "rootVe": 37414
+           }
+          },
+          "reelWatchEndpoint": {
+           "videoId": "KkgJ34oNdeA",
+           "playerParams": "8AEBoAMIyAMyuAQUogYVAQMpuotz6B3pdpPwCNiFx4SBmhTNkAcC",
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "url": "https://example.invalid/media",
+              "width": 720,
+              "height": 1280
+             }
+            ],
+            "isOriginalAspectRatio": true
+           },
+           "overlay": {
+            "reelPlayerOverlayRenderer": {
+             "style": "REEL_PLAYER_OVERLAY_STYLE_SHORTS",
+             "reelPlayerNavigationModel": "REEL_PLAYER_NAVIGATION_MODEL_UNSPECIFIED"
+            }
+           },
+           "params": "CBQwAkoOCgYiBGxvZmkSBGxvZmm6ARhVQ1NKNGdrVkM2TnJ2SUk4dW16dGYwT3c%3D",
+           "sequenceProvider": "REEL_WATCH_SEQUENCE_PROVIDER_RPC",
+           "sequenceParams": "CgtLa2dKMzRvTmRlQSrsBAoNCgtRSUEtT3R5OGF0RQoNCgs4UHBOYkRVbGl4MAoNCgtLa2dKMzRvTmRlQQoNCgtXNUZlaWhVNDNvYwoNCgt6T21QRl9aOFpTOAoNCgtQbzF1T2ZWTHdPNAoNCgtoQ3FUV1llYWhWOAoNCgtUU2ZLUEJRWUo4SQoNCgstak94ZkV3aWZpcwoNCgtSbW9NaXRkZFdlawoNCgt4dEd4b1F1U0thRQoNCgtaOWFPMU83VTdGcwoNCgtQb0pmSWs4WDJlSQoNCgtGeHpYM0EyS0c2SQoNCgttTS1wc0c2ZXJ0cwoNCgtJbHEzV3R1QVVsYwoNCgtoTzFSdHVrQ0FEZwoNCgtXN3hOelYtb0NDVQoNCgttU1NYckRmODVuSQoNCgtWb285dzVTRndpSQoNCgtfZ0xuVmJleEtyMAoNCgtSajl4eFZxU1VYawoNCgtwSWZEWHY4b2RKWQoNCgt6UWJkd3pHaHNlMAoNCgtDMFNUa05WQ2hMSQoNCgtHWVFlN2FyV1R0RQoNCgtvN3JnS1lJMUt6bwoNCgtGVk1tVkRscUxJWQoNCgtWcXBSQTc2bW92QQoNCgsyUGlObS14dFhJRQoNCgtsV2ZhX0hndjQyRQoNCgt3YWtzWGtTX09jUQoNCgtnWlAzRWpkbkYxNAoNCgszSmt3N2ZlVVhpZwoNCgtIb2JTYnBGX3ozawoNCgt5dkFoZi0zcS11cwoNCgtlY3RHYU5YZ2w5bwoNCgtyS0ZzN3libTZISQoNCgtkd2ZiN3U2TWNZbwoNCgtmMHFHTk9xMG1vMBACGBQiDgoGIgRsb2ZpEgRsb2ZpaAFw____________AaoBBggmGgIYAdoB4AsKBGxvZmkSBWVuLVVTGo0ECoAEAADXvAAAD70AAH49AACSvQAADD0AALS9AAD8PQAAHD0AABk8AACOPAAAkz0AANU9AADtvAAA97wAACs9AAADPgAA1rwAAH49AACTvQAACT4AAMs8AAAOuwAAAb0AAGM9AACLvQAA4r0AALO9AAD3PAAAOr0AAD87AACcuwAAhr0AADg9AAAavAAAK74AAG49AABEPAAAGj0AACq9AACCuwAAur0AAHO9AAAePQAAmDwAAKg7AAAcPAAA_LsAABa-AAD2PQAAjTsAAK-9AACJPQAAgr4AAFK9AAAxvQAAHD0AANQ8AABHPQAA1j0AADI9AAC3vQAA1rsAADQ7AAAQvgAAWT0AAPa9AAD-PAAA6TwAAA29AACIvQAAnT0AAGM9AACZPQAA0DwAAAk-AAC0vQAAy70AAKU9AABnvQAATL0AAG08AAAjPQAAlj0AAES-AAA7vAAA0r0AALC9AACSPQAAAD4AAIS9AAA4vgAADT0AAMY8AAAWvQAAML0AAGE9AACVvQAAUb4AALk9AADqvgAAGr4AAPw9AACCPQAAiTwAAF89AAAsPgAAED4AAIa7AACTPQAAK7wAAOg9AAC-vQAAXL0AAJ29AACkvQAAc70AAIe9AAA7OwAAwLwAAKQ9AACEPQAA67wAAKo7AADvPQAAFz0AANE8AAANvQAAgTwYNyACQgQIABABIg0KCzFVVjJGVWEzSi1JIg0KC0NuWlJ2elhXakdFIg0KC3JsMmhFZktYRV9BIg0KC3lrb3VKQ2hXcnNjIg0KC2E5VTN0MkNvYlJjIg0KC1FMVFI1a2Z6TVg0Ig0KC01lelpTRTYxRC1rIg0KC3pRS3BoSG93M013Ig0KCzJTU0F0NDBmN24wIg0KC2JjbWFiT1RnSkZjIg0KC1dwUkdCRlZGejYwIg0KCzRGLTRZY2Y5SHNZIg0KC2JrS3NPVERlN3pFIg0KC1BRTlpHSTNHdXkwIg0KC21SYUZIWVRqQ0FVIg0KC3hqQ19oMzA4S0VVIg0KC2tka3djTThtS1Z3Ig0KC2lmZG42aXh6bEgwIg0KC0tuU1RLSEd6aF9JIg0KC0Q5WFlDRU4ybDc4Ig0KC1lSV21DTndpR0hVIg0KC21YbkdTYU5XanBRIg0KC0hZUW5WV3JINDBJIg0KC2dxRjYwVTNIb3FjIg0KC3FaRG9qYWxwVkF3Ig0KC1VYbzR3S3Y5d2FZIg0KC1VWbFpBTDVDOUZZIg0KC3J2WDdpRkFUcHdvIg0KC2JfZE5QamxKNWVFKo0ECoAEAACXPQAAGL0AAPu8AABePQAAxL4AAOi9AACKvQAAHj0AABa9AAC9vgAANjwAAKC9AADpOwAAlzsAAC09AACkvAAAtz0AAPA7AADnPQAA1z0AACC9AACdPQAAqLsAAMe9AAAZPQAA5b0AAK08AABcvQAA_bsAALK9AACNuwAAXDwAAHW8AACpPQAAt7wAAAA8AAAIPgAAnTwAAAE9AAD0uwAAwT0AAE09AAAQvQAAPL0AAM49AADyvAAAzDwAAPY7AAD4uwAAPbwAACo8AADIOgAANL4AADi9AAC3PAAAHj0AAFC8AABJvQAAEr0AALK8AAAJPQAAYr0AAM49AADEPAAAmT0AADi9AACTPgAAorwAAE69AADXvQAAJT0AADY8AAAlvQAAYj0AANk9AACrvAAAhDwAAAQ9AADKvAAAqD0AAKC7AAAJvgAAxL0AAAC9AABxvQAAq70AAEo-AAClPQAA4j0AAKK9AADjvAAANL0AAKS9AABlvQAAezwAAOs9AABtvQAAybwAAK89AACkvQAA4DwAAKq9AABOPQAA9D0AAD09AACMvAAA-LwAACU-AACuPQAADr4AAMq9AABrvQAAOz0AADI8AADnPQAAIj0AAGS-AACNPQAACbwAAPm9AAC7uwAADT4AAHG9AABHvQAA_bwAAMM9AABNvQAAWT0YNiACQgQIABAB",
+           "ustreamerConfig": "CAw="
+          }
+         }
+        },
+        "badge": {
+         "badgeViewModel": {
+          "badgeText": "New",
+          "badgeStyle": "BADGE_OVERLAY_WHITE",
+          "accessibilityLabel": "New",
+          "loggingDirectives": {
+           "visibility": {
+            "types": "12"
+           },
+           "gestures": {
+            "types": "2"
+           }
+          }
+         }
+        },
+        "inlinePlayerData": {
+         "onVisible": {
+          "innertubeCommand": {
+           "commandMetadata": {
+            "webCommandMetadata": {
+             "url": "/watch?v=KkgJ34oNdeA&pp=YAHIAQHwAQG6AwIYAqIGFQEDKbqL-EwVHj8-3GJjHp3VAf4lZ5AHAg%3D%3D",
+             "webPageType": "WEB_PAGE_TYPE_WATCH",
+             "rootVe": 3832
+            }
+           },
+           "watchEndpoint": {
+            "videoId": "KkgJ34oNdeA",
+            "playerParams": "YAHIAQHwAQG6AwIYAqIGFQEDKbqL-EwVHj8-3GJjHp3VAf4lZ5AHAg%3D%3D",
+            "playerExtraUrlParams": [
+             {
+              "key": "inline",
+              "value": "1"
+             }
+            ],
+            "watchEndpointSupportedOnesieConfig": {
+             "html5PlaybackOnesieConfig": {
+              "commonConfig": {
+               "url": "https://example.invalid/media"
+              }
+             }
+            }
+           }
+          }
+         },
+         "maxPlaybackLengthSec": 0,
+         "enableAudioControl": true
+        },
+        "menuOnTap": {
+         "innertubeCommand": {
+          "showSheetCommand": {
+           "panelLoadingStrategy": {
+            "inlineContent": {
+             "sheetViewModel": {
+              "content": {
+               "listViewModel": {
+                "listItems": [
+                 {
+                  "listItemViewModel": {
+                   "title": {
+                    "content": "Add to queue"
+                   },
+                   "leadingImage": {
+                    "sources": [
+                     {
+                      "clientResource": {
+                       "imageName": "ADD_TO_QUEUE_TAIL"
+                      }
+                     }
+                    ]
+                   },
+                   "rendererContext": {
+                    "commandContext": {
+                     "onTap": {
+                      "innertubeCommand": {
+                       "commandMetadata": {
+                        "webCommandMetadata": {
+                         "sendPost": true
+                        }
+                       },
+                       "signalServiceEndpoint": {
+                        "signal": "CLIENT_SIGNAL",
+                        "actions": [
+                         {
+                          "addToPlaylistCommand": {
+                           "openMiniplayer": true,
+                           "videoId": "KkgJ34oNdeA",
+                           "listType": "PLAYLIST_EDIT_LIST_TYPE_QUEUE",
+                           "onCreateListCommand": {
+                            "commandMetadata": {
+                             "webCommandMetadata": {
+                              "sendPost": true,
+                              "apiUrl": "/youtubei/v1/playlist/create"
+                             }
+                            },
+                            "createPlaylistServiceEndpoint": {
+                             "videoIds": [
+                              "KkgJ34oNdeA"
+                             ],
+                             "params": "CAQ%3D"
+                            }
+                           },
+                           "videoIds": [
+                            "KkgJ34oNdeA"
+                           ],
+                           "videoCommand": {
+                            "commandMetadata": {
+                             "webCommandMetadata": {
+                              "url": "/watch?v=KkgJ34oNdeA",
+                              "webPageType": "WEB_PAGE_TYPE_WATCH",
+                              "rootVe": 3832
+                             }
+                            },
+                            "watchEndpoint": {
+                             "videoId": "KkgJ34oNdeA",
+                             "watchEndpointSupportedOnesieConfig": {
+                              "html5PlaybackOnesieConfig": {
+                               "commonConfig": {
+                                "url": "https://example.invalid/media"
+                               }
+                              }
+                             }
+                            }
+                           }
+                          }
+                         }
+                        ]
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "listItemViewModel": {
+                   "title": {
+                    "content": "Send feedback"
+                   },
+                   "leadingImage": {
+                    "sources": [
+                     {
+                      "clientResource": {
+                       "imageName": "FEEDBACK"
+                      }
+                     }
+                    ]
+                   },
+                   "rendererContext": {
+                    "commandContext": {
+                     "onTap": {
+                      "innertubeCommand": {
+                       "commandMetadata": {
+                        "webCommandMetadata": {
+                         "ignoreNavigation": true
+                        }
+                       },
+                       "userFeedbackEndpoint": {
+                        "additionalDatas": [
+                         {
+                          "userFeedbackEndpointProductSpecificValueData": {
+                           "key": "video_id",
+                           "value": "KkgJ34oNdeA"
+                          }
+                         },
+                         {
+                          "userFeedbackEndpointProductSpecificValueData": {
+                           "key": "lockup",
+                           "value": "shelf"
+                          }
+                         }
+                        ]
+                       }
+                      }
+                     }
+                    }
+                   }
+                  }
+                 }
+                ]
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        },
+        "indexInCollection": 0,
+        "menuOnTapA11yLabel": "More actions",
+        "overlayMetadata": {
+         "primaryText": {
+          "content": "ouch?? #ouch #turnyourphone #studygram"
+         },
+         "secondaryText": {
+          "content": "57K views"
+         }
+        },
+        "thumbnailViewModel": {
+         "thumbnailViewModel": {
+          "image": {
+           "sources": [
+            {
+             "url": "https://example.invalid/media",
+             "width": 405,
+             "height": 720
+            },
+            {
+             "url": "https://example.invalid/media",
+             "width": 405,
+             "height": 608
+            }
+           ]
+          }
+         }
+        },
+        "stackedFrameData": {},
+        "titleTruncationStyle": "SHORTS_LOCKUP_TITLE_TRUNCATION_STYLE_UNKNOWN",
+        "loggingDirectives": {
+         "visibility": {
+          "types": "12"
+         },
+         "gestures": {
+          "types": "2"
+         },
+         "useGreenPath": true
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "lockupViewModel": {
+     "contentImage": {
+      "collectionThumbnailViewModel": {
+       "primaryThumbnail": {
+        "thumbnailViewModel": {
+         "image": {
+          "sources": [
+           {
+            "url": "https://example.invalid/media",
+            "width": 480,
+            "height": 270
+           }
+          ]
+         },
+         "overlays": [
+          {
+           "thumbnailOverlayBadgeViewModel": {
+            "thumbnailBadges": [
+             {
+              "thumbnailBadgeViewModel": {
+               "icon": {
+                "sources": [
+                 {
+                  "clientResource": {
+                   "imageName": "MIX"
+                  }
+                 }
+                ]
+               },
+               "text": "Mix",
+               "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT",
+               "backgroundColor": {
+                "lightTheme": 3355443,
+                "darkTheme": 3355443
+               }
+              }
+             }
+            ],
+            "position": "THUMBNAIL_OVERLAY_BADGE_POSITION_BOTTOM_END"
+           }
+          },
+          {
+           "thumbnailHoverOverlayViewModel": {
+            "icon": {
+             "sources": [
+              {
+               "clientResource": {
+                "imageName": "PLAY_ALL"
+               }
+              }
+             ]
+            },
+            "text": {
+             "content": "Play all",
+             "styleRuns": [
+              {
+               "startIndex": 0,
+               "length": 8
+              }
+             ]
+            },
+            "style": "THUMBNAIL_HOVER_OVERLAY_STYLE_COVER"
+           }
+          }
+         ],
+         "backgroundColor": {
+          "lightTheme": 4144959,
+          "darkTheme": 4144959
+         }
+        }
+       },
+       "stackColor": {
+        "lightTheme": 10066329,
+        "darkTheme": 9211020
+       }
+      }
+     },
+     "metadata": {
+      "lockupMetadataViewModel": {
+       "title": {
+        "content": "Mix - a rainy night 🌧️ lofi rain for deep focus"
+       },
+       "metadata": {
+        "contentMetadataViewModel": {
+         "metadataRows": [
+          {
+           "metadataParts": [
+            {
+             "text": {
+              "content": "Lofi Rain, Lo-Fi Beats, Lofi Girl, and more"
+             }
+            },
+            {
+             "text": {
+              "content": "Playlist"
+             }
+            }
+           ],
+           "lockupContentMetadataRowExtension": {
+            "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+           }
+          },
+          {
+           "isSpacerRow": true
+          },
+          {
+           "metadataParts": [
+            {
+             "text": {
+              "content": "a rainy night 🌧️ lofi rain for deep focus · 8:00:00",
+              "commandRuns": [
+               {
+                "startIndex": 0,
+                "length": 57,
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=nx32Ue0AAA0&list=RDnx32Ue0AAA0&start_radio=1",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "nx32Ue0AAA0",
+                   "playlistId": "RDnx32Ue0AAA0",
+                   "params": "wAEB",
+                   "watchEndpointSupportedOnesieConfig": {
+                    "html5PlaybackOnesieConfig": {
+                     "commonConfig": {
+                      "url": "https://example.invalid/media"
+                     }
+                    }
+                   }
+                  }
+                 }
+                }
+               }
+              ]
+             }
+            }
+           ]
+          },
+          {
+           "metadataParts": [
+            {
+             "text": {
+              "content": "Aaj Phir Jeene Ki Tamanna Hai ( Lo-Fi) | Soft Classic Bollywood Remake | Fizzee Lofi · 5:20",
+              "commandRuns": [
+               {
+                "startIndex": 0,
+                "length": 92,
+                "onTap": {
+                 "innertubeCommand": {
+                  "commandMetadata": {
+                   "webCommandMetadata": {
+                    "url": "/watch?v=HodPvgPgQh0&list=RDnx32Ue0AAA0&start_radio=1",
+                    "webPageType": "WEB_PAGE_TYPE_WATCH",
+                    "rootVe": 3832
+                   }
+                  },
+                  "watchEndpoint": {
+                   "videoId": "HodPvgPgQh0",
+                   "playlistId": "RDnx32Ue0AAA0",
+                   "params": "wAEB",
+                   "watchEndpointSupportedOnesieConfig": {
+                    "html5PlaybackOnesieConfig": {
+                     "commonConfig": {
+                      "url": "https://example.invalid/media"
+                     }
+                    }
+                   }
+                  }
+                 }
+                }
+               }
+              ]
+             }
+            }
+           ]
+          },
+          {
+           "metadataParts": [
+            {
+             "text": {
+              "content": "Lofi Rain, Lo-Fi Beats, Lofi Girl, and more"
+             },
+             "maxLines": 2
+            }
+           ],
+           "lockupContentMetadataRowExtension": {
+            "contentType": "METADATA_ROW_CONTENT_TYPE_DESCRIPTION"
+           }
+          }
+         ],
+         "delimiter": " "
+        }
+       }
+      }
+     },
+     "contentId": "RDnx32Ue0AAA0",
+     "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+     "itemPlayback": {
+      "inlinePlayerData": {
+       "onSelect": {
+        "innertubeCommand": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/watch?v=nx32Ue0AAA0&list=RDnx32Ue0AAA0&start_radio=1",
+           "webPageType": "WEB_PAGE_TYPE_WATCH",
+           "rootVe": 3832
+          }
+         },
+         "watchEndpoint": {
+          "videoId": "nx32Ue0AAA0",
+          "playlistId": "RDnx32Ue0AAA0",
+          "params": "OALAAQE%3D",
+          "continuePlayback": true,
+          "watchEndpointSupportedOnesieConfig": {
+           "html5PlaybackOnesieConfig": {
+            "commonConfig": {
+             "url": "https://example.invalid/media"
+            }
+           }
+          }
+         }
+        }
+       },
+       "onVisible": {
+        "innertubeCommand": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/watch?v=nx32Ue0AAA0&list=RDnx32Ue0AAA0&start_radio=1&pp=YAHIAQHwBAD4BACiBhUBAym6i_sOdGrlQpG_VnbjCfE174I%3D",
+           "webPageType": "WEB_PAGE_TYPE_WATCH",
+           "rootVe": 3832
+          }
+         },
+         "watchEndpoint": {
+          "videoId": "nx32Ue0AAA0",
+          "playlistId": "RDnx32Ue0AAA0",
+          "params": "OALAAQE%3D",
+          "continuePlayback": true,
+          "playerParams": "YAHIAQHwBAD4BACiBhUBAym6i_sOdGrlQpG_VnbjCfE174I%3D",
+          "watchEndpointSupportedOnesieConfig": {
+           "html5PlaybackOnesieConfig": {
+            "commonConfig": {
+             "url": "https://example.invalid/media"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "rendererContext": {
+      "commandContext": {
+       "onTap": {
+        "innertubeCommand": {
+         "commandMetadata": {
+          "webCommandMetadata": {
+           "url": "/watch?v=nx32Ue0AAA0&list=RDnx32Ue0AAA0&start_radio=1",
+           "webPageType": "WEB_PAGE_TYPE_WATCH",
+           "rootVe": 3832
+          }
+         },
+         "watchEndpoint": {
+          "videoId": "nx32Ue0AAA0",
+          "playlistId": "RDnx32Ue0AAA0",
+          "params": "OALAAQE%3D",
+          "continuePlayback": true,
+          "watchEndpointSupportedOnesieConfig": {
+           "html5PlaybackOnesieConfig": {
+            "commonConfig": {
+             "url": "https://example.invalid/media"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ }
+}

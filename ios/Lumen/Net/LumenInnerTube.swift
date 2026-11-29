@@ -131,14 +131,27 @@ actor LumenInnerTube {
         return headers
     }
 
-    private func endpointURL(_ path: String, client: Client) -> URL? {
-        URL(string: "https://www.youtube.com/youtubei/v1/\(path)?key=\(client.key)&prettyPrint=false")
+    private func endpointURL(_ path: String, client: Client, host: String) -> URL? {
+        URL(string: "\(host)/youtubei/v1/\(path)?key=\(client.key)&prettyPrint=false")
     }
 
+    /// Two hosts: the public site and Google's own InnerTube frontend. Some networks
+    /// answer 400 on one of them while the other works.
+    private let apiHosts = ["https://www.youtube.com", "https://youtubei.googleapis.com"]
+
     private func post(_ path: String, client: Client, body: [String: Any], label: String) async throws -> LumenJSON {
-        guard let url = endpointURL(path, client: client) else { throw LumenError.parse("endpoint invalido") }
-        let reply = try await http.postJSON(url, body: body, headers: headers(for: client), label: label)
-        return try reply.json()
+        var lastError: Error = LumenError.parse("sin host disponible")
+        for host in apiHosts {
+            guard let url = endpointURL(path, client: client, host: host) else { continue }
+            do {
+                let reply = try await http.postJSON(url, body: body, headers: headers(for: client), label: "\(label)@\(host.replacingOccurrences(of: "https://", with: ""))")
+                return try reply.json()
+            } catch {
+                lastError = error
+                diag.log("innertube", "\(label) fallo en \(host): \(error.localizedDescription)", isError: true)
+            }
+        }
+        throw lastError
     }
 
     private func contextPayload(for client: Client) -> [String: Any] {
@@ -214,10 +227,54 @@ actor LumenInnerTube {
         throw lastError
     }
 
+    /// Last-resort path: the public HTML page embeds `ytInitialData`, exactly what a browser
+    /// reads. Used only when the InnerTube metadata endpoints reject the request (some
+    /// datacenter IPs get HTTP 400 on them while playback still works).
+    private func htmlPage(_ url: URL, label: String) async throws -> LumenJSON {
+        let text = try await http.text(url, headers: [
+            "User-Agent": LumenClients.webUserAgent,
+            "Accept-Language": LumenClients.acceptLanguage,
+            "Cookie": "SOCS=CAI",
+        ], label: label)
+        guard let jsonText = LumenText.extractJSONObject(in: text, after: "var ytInitialData = ") else {
+            throw LumenError.parse("la pagina no incluye ytInitialData")
+        }
+        return try LumenJSON.parse(jsonText)
+    }
+
+    private func searchHTML(_ query: String) async throws -> LumenFeedPage {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? query
+        guard let url = URL(string: "https://www.youtube.com/results?search_query=\(encoded)&hl=en&gl=US") else {
+            throw LumenError.parse("consulta invalida")
+        }
+        let json = try await htmlPage(url, label: "search-html")
+        let page = LumenFeedParser.page(from: json)
+        guard !page.items.isEmpty else { throw LumenError.parse("HTML de busqueda sin resultados reconocibles") }
+        diag.log("innertube", "busqueda por HTML: \(page.items.count) resultados")
+        return page
+    }
+
+    private func relatedHTML(_ videoId: String) async throws -> LumenFeedPage {
+        guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)&hl=en&gl=US") else {
+            throw LumenError.parse("video invalido")
+        }
+        let json = try await htmlPage(url, label: "watch-html")
+        let page = LumenFeedParser.page(from: json)
+        let filtered = page.items.filter { $0.id != videoId }
+        guard !filtered.isEmpty else { throw LumenError.parse("pagina de watch sin relacionados") }
+        diag.log("innertube", "relacionados por HTML: \(filtered.count)")
+        return LumenFeedPage(items: filtered, continuation: page.continuation, shelfTitle: page.shelfTitle)
+    }
+
     func search(_ query: String) async throws -> LumenFeedPage {
         await ensureVisitorData()
-        let json = try await postMetadata("search", extra: ["query": query], label: "search")
-        return LumenFeedParser.page(from: json)
+        do {
+            let json = try await postMetadata("search", extra: ["query": query], label: "search")
+            return LumenFeedParser.page(from: json)
+        } catch {
+            diag.log("innertube", "busqueda por API fallo (\(error.localizedDescription)); probando HTML", isError: true)
+            return try await searchHTML(query)
+        }
     }
 
     func searchMore(continuation: String) async throws -> LumenFeedPage {
@@ -227,8 +284,13 @@ actor LumenInnerTube {
 
     func related(videoId: String) async throws -> LumenFeedPage {
         await ensureVisitorData()
-        let json = try await postMetadata("next", extra: ["videoId": videoId], label: "next")
-        return LumenFeedParser.page(from: json)
+        do {
+            let json = try await postMetadata("next", extra: ["videoId": videoId], label: "next")
+            return LumenFeedParser.page(from: json)
+        } catch {
+            diag.log("innertube", "relacionados por API fallo (\(error.localizedDescription)); probando HTML", isError: true)
+            return try await relatedHTML(videoId)
+        }
     }
 
     func channelPage(channelId: String, shorts: Bool) async throws -> LumenFeedPage {

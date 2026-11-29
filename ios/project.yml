@@ -1,4 +1,4 @@
-name: Lumen
+﻿name: Lumen
 options:
   bundleIdPrefix: com.lumen
   deploymentTarget:
@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1"
     MARKETING_VERSION: "6.0.0"
-    CURRENT_PROJECT_VERSION: "61"
+    CURRENT_PROJECT_VERSION: "62"
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_IDENTITY: ""
@@ -30,7 +30,7 @@ targets:
         CFBundleDevelopmentRegion: es
         CFBundleDisplayName: Lumen
         CFBundleShortVersionString: "6.0.0"
-        CFBundleVersion: "61"
+        CFBundleVersion: "62"
         UILaunchStoryboardName: LaunchScreen
         UIBackgroundModes:
           - audio

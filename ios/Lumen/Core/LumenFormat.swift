@@ -156,4 +156,38 @@ enum LumenText {
         if let d = duration, d > 0, d <= 62 { return true }
         return false
     }
+
+    /// Extracts a balanced `{...}` JSON object that follows `marker` inside an HTML page
+    /// (used for `ytInitialData` when the InnerTube JSON endpoints are blocked).
+    static func extractJSONObject(in text: String, after marker: String) -> String? {
+        guard let markerRange = text.range(of: marker) else { return nil }
+        guard let openIndex = text[markerRange.upperBound...].firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var index = openIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == "\"" {
+                    inString = false
+                }
+            } else if character == "\"" {
+                inString = true
+            } else if character == "{" {
+                depth += 1
+            } else if character == "}" {
+                depth -= 1
+                if depth == 0 {
+                    return String(text[openIndex...index])
+                }
+            }
+            index = text.index(after: index)
+        }
+        return nil
+    }
 }

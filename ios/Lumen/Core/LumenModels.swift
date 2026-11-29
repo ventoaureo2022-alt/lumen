@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 
 // LUMEN 6.0 - foundational value types shared by every layer.
 // Pure Foundation: this file is also compiled by the CI host harness on macOS.
@@ -9,7 +9,7 @@ enum LumenBuild {
     /// Bumped by hand when the media pipeline contract changes.
     /// The CI greps for this exact literal inside the packaged binary.
     static let pipelineMarker = "lumen-native-pipeline-v1"
-    static let buildNumber = "61"
+    static let buildNumber = "62"
     static let marketingVersion = "6.0.0"
 }
 

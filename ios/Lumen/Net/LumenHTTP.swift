@@ -88,6 +88,10 @@ final class LumenHTTP {
                 throw LumenError.expired
             }
             if status >= 400 {
+                let snippet = String(data: data.prefix(220), encoding: .utf8)?
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .replacingOccurrences(of: "  ", with: " ") ?? ""
+                diag.log("net", "\(label) cuerpo del error: \(snippet)", isError: true)
                 throw LumenError.http(status: status, url: request.url?.absoluteString ?? "")
             }
             return Reply(status: status, data: data, latencyMS: latency, url: request.url ?? URL(string: "https://invalid")!)

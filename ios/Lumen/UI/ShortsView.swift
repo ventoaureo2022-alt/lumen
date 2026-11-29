@@ -1,4 +1,4 @@
-import Foundation
+﻿import Foundation
 import SwiftUI
 
 /// Shorts tab.
@@ -128,8 +128,27 @@ struct ShortsView: View {
 
     // MARK: - One short
 
-    private func meta(for video: LumenVideo) -> String {
-        let values = [LumenFormat.views(video.viewCountText), video.publishedText ?? ""]
+    /// Reproduce este Short y encola los siguientes del feed, para que el autoplay
+    /// siga con Shorts en vez de saltar a un video relacionado cualquiera.
+    private func playFrom(_ video: LumenVideo) {
+        if let index = state.shortsFeed.firstIndex(where: { $0.id == video.id }) {
+            let upcoming = state.shortsFeed.dropFirst(index + 1).prefix(20)
+            if !upcoming.isEmpty {
+                let items = upcoming.map {
+                    LumenQueueItem(
+                        videoId: $0.id,
+                        title: $0.title,
+                        channelName: $0.channelName,
+                        durationSeconds: $0.durationSeconds
+                    )
+                }
+                state.store.enqueue(contentsOf: Array(items))
+            }
+        }
+        state.open(video, from: .shorts)
+    }
+
+    private func meta(for video: LumenVideo) -> String {        let values = [LumenFormat.views(video.viewCountText), video.publishedText ?? ""]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         return values.joined(separator: " - ")
@@ -163,7 +182,7 @@ struct ShortsView: View {
                     .padding(10)
             }
             .contentShape(Rectangle())
-            .onTapGesture { state.open(video, from: .shorts) }
+            .onTapGesture { playFrom(video) }
 
             VStack(spacing: 4) {
                 Text(video.title)
@@ -186,7 +205,7 @@ struct ShortsView: View {
 
             HStack(spacing: 10) {
                 Button {
-                    state.open(video, from: .shorts)
+                    playFrom(video)
                 } label: {
                     Label("Reproducir", systemImage: "play.fill")
                         .font(.system(size: 13, weight: .semibold))

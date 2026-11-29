@@ -282,6 +282,29 @@ if server.start() {
     check("server.started", false, "no pudo abrir puerto loopback")
 }
 
+// MARK: - 10. HTML fallback path (what the app uses when InnerTube answers 400)
+
+if let data = fixtureData("search_html.json") {
+    let page = LumenFeedParser.page(from: (try? LumenJSON.parse(data)) ?? LumenJSON([:]))
+    check("html.search.items", page.items.count >= 4, "\(page.items.count)")
+    check("html.search.ids", page.items.allSatisfy { $0.id.count == 11 })
+    let shorts = page.items.filter { $0.isShort }
+    check("html.search.shorts", shorts.count >= 2, "\(shorts.count)")
+    check("html.search.shorts.ids", shorts.allSatisfy { $0.id.count == 11 })
+    check("html.search.titles", page.items.allSatisfy { !$0.title.isEmpty })
+    check("html.search.titles.clean", page.items.allSatisfy {
+        let lower = $0.title.lowercased()
+        return !lower.contains("play short") && !lower.hasSuffix(" views")
+    }, page.items.map { $0.title }.joined(separator: " | "))
+} else {
+    check("html.search.fixture", false)
+}
+
+let fakeHTML = "<html><script>var ytInitialData = {\"a\":{\"b\":\"}{ no cierra\",\"c\":[1,2]},\"d\":{}};</script></html>"
+let extracted = LumenText.extractJSONObject(in: fakeHTML, after: "var ytInitialData = ")
+check("html.extract.braces", extracted == "{\"a\":{\"b\":\"}{ no cierra\",\"c\":[1,2]},\"d\":{}}", extracted ?? "nil")
+check("html.extract.missing", LumenText.extractJSONObject(in: "no marker here", after: "var ytInitialData = ") == nil)
+
 // MARK: - summary
 
 print("=== checks=\(checks) failures=\(failures) ===")

@@ -78,6 +78,7 @@ enum LumenFeedParser {
         var title = node.pathString("title.simpleText")
             ?? LumenText.runsText(node["title"])
             ?? node.pathString("metadata.lockupMetadataViewModel.title.content")
+            ?? node.pathString("overlayMetadata.primaryText.content")
             ?? node.string("headline")
             ?? node.pathString("title")
         if title == nil {
@@ -127,13 +128,25 @@ enum LumenFeedParser {
         if let direct = node.string("videoId"), direct.count == 11 { return direct }
         if let contentId = node.string("contentId"), contentId.count == 11 { return contentId }
         if let watch = node.pathString("navigationEndpoint.watchEndpoint.videoId"), watch.count == 11 { return watch }
-        let watchNodes = node.findAll("watchEndpoint")
-        for watchNode in watchNodes {
-            if let id = watchNode.string("videoId"), id.count == 11 { return id }
+        for key in ["watchEndpoint", "reelWatchEndpoint"] {
+            for watchNode in node.findAll(key, limit: 6) {
+                if let id = watchNode.string("videoId"), id.count == 11 { return id }
+            }
         }
+        // Shorts shelves in the HTML payload carry the id inside entityId
+        // ("shorts-shelf-item-<videoId>") and inside onTap.reelWatchEndpoint.
+        if let entity = node.string("entityId"), let id = lastVideoIdToken(entity) { return id }
         let urls = node.collectStrings(matching: "(?:/shorts/|/watch\\?v=)([A-Za-z0-9_-]{11})", limit: 4)
         for url in urls {
             if let id = LumenURL.videoId(from: url) { return id }
+        }
+        return nil
+    }
+
+    private static func lastVideoIdToken(_ text: String) -> String? {
+        let tokens = text.split(separator: "-").map(String.init)
+        for token in tokens.reversed() where token.count == 11 {
+            if token.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) { return token }
         }
         return nil
     }
@@ -182,11 +195,23 @@ enum LumenFeedParser {
         ]
         for candidate in candidates {
             guard let text = candidate, !text.isEmpty else { continue }
+            var value = text
             // Strip a trailing duration phrase: "<title> 3 minutes, 54 seconds"
-            if let range = text.range(of: "\\s+\\d+\\s+(second|minute|hour)", options: .regularExpression) {
-                return String(text[..<range.lowerBound])
+            if let range = value.range(of: "\\s+\\d+\\s+(second|minute|hour)", options: .regularExpression) {
+                value = String(value[..<range.lowerBound])
             }
-            return text
+            // Strip the shorts suffix: "<title>, 117 thousand views - play Short"
+            if let range = value.range(of: "\\s*-\\s*play short", options: [.regularExpression, .caseInsensitive]) {
+                value = String(value[..<range.lowerBound])
+            }
+            if let comma = value.range(of: ", ", options: .backwards) {
+                let tail = String(value[comma.upperBound...]).lowercased()
+                if tail.contains("view") || tail.contains("vista") || tail.contains("visualiz") {
+                    value = String(value[..<comma.lowerBound])
+                }
+            }
+            let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
         }
         return nil
     }
