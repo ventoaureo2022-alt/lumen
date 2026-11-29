@@ -65,7 +65,6 @@ enum LumenHLSRewriter {
         let h264 = variants.filter { $0.isH264 && $0.height > 0 }
         guard !h264.isEmpty else { return nil }
 
-        let heights = Array(Set(h264.map { $0.height })).sorted()
         let selected = selectVariants(h264, pinnedHeight: pinnedHeight)
         guard !selected.isEmpty else { return nil }
 

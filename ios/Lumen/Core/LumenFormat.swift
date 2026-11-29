@@ -39,16 +39,20 @@ enum LumenFormat {
         let scanner = Scanner(string: raw)
         scanner.charactersToBeSkipped = CharacterSet(charactersIn: " ,")
         while !scanner.isAtEnd {
-            if let number = scanner.scanDouble() {
-                var unit = ""
-                while let ch = scanner.scanCharacter(), ch.isLetter { unit.append(ch) }
-                let lower = unit.lowercased()
-                if lower.hasPrefix("hour") { total += number * 3600; matched = true }
-                else if lower.hasPrefix("min") { total += number * 60; matched = true }
-                else if lower.hasPrefix("sec") { total += number; matched = true }
-                else if lower.isEmpty { break }
-            } else {
+            guard let number = scanner.scanDouble() else {
                 _ = scanner.scanCharacter()
+                continue
+            }
+            let unit = (scanner.scanCharacters(from: .letters) ?? "").lowercased()
+            if unit.hasPrefix("hour") {
+                total += number * 3600
+                matched = true
+            } else if unit.hasPrefix("min") {
+                total += number * 60
+                matched = true
+            } else if unit.hasPrefix("sec") {
+                total += number
+                matched = true
             }
         }
         return matched ? total : nil

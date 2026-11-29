@@ -125,7 +125,7 @@ final class LumenItemBuilder {
             }
         }
 
-        let item = AVPlayerItem(asset: composition)
+        let item = await AVPlayerItem(asset: composition)
         item.preferredForwardBufferDuration = 0
         let height = plan.availableHeights.last ?? 0
         diag.log("item", "composicion H.264 \(height)p (\(audioNote))")
