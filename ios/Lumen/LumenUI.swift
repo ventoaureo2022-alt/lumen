@@ -31,10 +31,25 @@ struct LumenVideoHostView: UIViewRepresentable {
             clipsToBounds = true
             // Must stay interactive so the tap over the PiP button reaches the WKWebView below.
             isUserInteractionEnabled = true
+            // Safety net: if the in-page DOM hotspot cannot take the gesture, the native path still
+            // attempts PiP and reports the failure with a toast instead of doing nothing silently.
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handlePiPFallbackTap(_:)))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            addGestureRecognizer(tap)
         }
 
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+
+        /// Only ever reached through the 34 pt passthrough hole over the PiP glyph (every other
+        /// touch inside the player is consumed by the SwiftUI gesture overlay above this view).
+        @objc private func handlePiPFallbackTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended, let engine = engine else { return }
+            LumenDiag.log("pip native tap fallback")
+            engine.startCompactPiP()
         }
 
         override func didMoveToWindow() {
