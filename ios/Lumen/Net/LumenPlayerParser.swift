@@ -1,7 +1,7 @@
-import Foundation
+﻿import Foundation
 
 /// One media format returned by the InnerTube `player` endpoint.
-struct LumenFormat: Equatable {
+struct LumenMediaFormat: Equatable {
     let itag: Int
     let mimeType: String
     let codecs: String
@@ -44,7 +44,7 @@ struct LumenPlayerData {
     let publishDate: String
     let playabilityStatus: String
     let playabilityReason: String
-    let formats: [LumenFormat]
+    let formats: [LumenMediaFormat]
     let hlsManifestURL: URL?
     let expiresInSeconds: Double
     let captions: [LumenCaptionTrack]
@@ -65,7 +65,7 @@ enum LumenPlayerParser {
         let videoId = details?.string("videoId") ?? fallbackVideoId
         let streaming = json["streamingData"]
 
-        var formats: [LumenFormat] = []
+        var formats: [LumenMediaFormat] = []
         if let direct = streaming?.array("formats") {
             formats.append(contentsOf: direct.compactMap { format(from: $0) })
         }
@@ -124,7 +124,7 @@ enum LumenPlayerParser {
         )
     }
 
-    static func format(from node: LumenJSON) -> LumenFormat? {
+    static func format(from node: LumenJSON) -> LumenMediaFormat? {
         guard let itag = node.int("itag") else { return nil }
         let mime = node.string("mimeType") ?? ""
         let codecs = LumenText.firstMatch("codecs=\"([^\"]+)\"", in: mime) ?? ""
@@ -134,7 +134,7 @@ enum LumenPlayerParser {
         if url == nil, node.path("signatureCipher") != nil || node.path("cipher") != nil {
             return nil
         }
-        return LumenFormat(
+        return LumenMediaFormat(
             itag: itag,
             mimeType: mime.components(separatedBy: ";").first ?? mime,
             codecs: codecs,
@@ -219,7 +219,7 @@ enum LumenStreamResolver {
         throw LumenError.noPlayableStream
     }
 
-    static func bestVideo(pool: [LumenFormat], cap: Int) -> LumenFormat? {
+    static func bestVideo(pool: [LumenMediaFormat], cap: Int) -> LumenMediaFormat? {
         let candidates = pool.filter { $0.hasVideo && !$0.hasAudio && $0.isH264 && $0.url != nil }
         let withinCap = candidates.filter { $0.height <= cap }
         if let best = withinCap.max(by: { $0.height == $1.height ? $0.bitrate < $1.bitrate : $0.height < $1.height }) {
@@ -228,7 +228,7 @@ enum LumenStreamResolver {
         return candidates.min(by: { $0.height < $1.height })
     }
 
-    static func bestAudio(pool: [LumenFormat]) -> LumenFormat? {
+    static func bestAudio(pool: [LumenMediaFormat]) -> LumenMediaFormat? {
         let candidates = pool.filter { $0.hasAudio && !$0.hasVideo && $0.isAAC && $0.url != nil }
         return candidates.max(by: { $0.bitrate < $1.bitrate })
     }
