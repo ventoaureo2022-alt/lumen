@@ -570,6 +570,10 @@ struct SettingsSheet: View {
 
                     Toggle("Audio del navegador en segundo plano", isOn: $model.backgroundAudioEnabled)
                         .onChange(of: model.backgroundAudioEnabled) { _ in model.syncConfig() }
+
+                    Text("Gestos: toque = controles · doble toque = ±10 s · arrastre horizontal = buscar · desliza arriba = pantalla completa · desliza abajo = mini · mantén pulsado = PiP")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 Section("Bloqueo de anuncios y privacidad") {

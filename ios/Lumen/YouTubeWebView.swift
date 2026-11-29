@@ -79,6 +79,8 @@ final class LumenWebModel: ObservableObject {
     @AppStorage("adBlockEnabled") var adBlockEnabled = true
     @AppStorage("backgroundAudioEnabled") var backgroundAudioEnabled = true
     @AppStorage("autoPiPEnabled") var autoPiPEnabled = true
+    /// One-time gesture hint: the PiP trigger is a long-press, which is not discoverable by itself.
+    @AppStorage("didShowGestureHint") var didShowGestureHint = false
     @AppStorage("sponsorBlockEnabled") var sponsorBlockEnabled = true
     @AppStorage("playbackRate") var playbackRate = 1.0
     @AppStorage("preferredVideoQuality") var preferredQualityRaw = LumenQuality.p720.rawValue
@@ -136,9 +138,13 @@ final class LumenWebModel: ObservableObject {
         engine.onWebPlayerVisibilityChange = { [weak self] expandedActive in
             self?.syncWebAudioGuard(expandedActive: expandedActive)
         }
-        engine.onPlaybackStateChanged = { [weak self] _ in
+        engine.onPlaybackStateChanged = { [weak self] playing in
             guard let self = self else { return }
             self.syncWebAudioGuard(expandedActive: self.engine.showsExpandedSurface)
+            if playing, !self.didShowGestureHint {
+                self.didShowGestureHint = true
+                self.showToast("Mantén pulsado el vídeo para PiP · desliza abajo para mini")
+            }
         }
         engine.onPiPClosedPauseWebView = { [weak self] in
             self?.pauseAllWebMedia()
