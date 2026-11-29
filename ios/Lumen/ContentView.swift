@@ -569,6 +569,16 @@ struct SettingsSheet: View {
 
     private let speeds: [Double] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
 
+    private func premiumStatus(_ name: String, _ status: String, _ icon: String, _ color: Color) -> some View {
+        HStack {
+            Label(name, systemImage: icon)
+            Spacer()
+            Text(status)
+                .font(.caption.weight(.semibold))
+                .foregroundColor(color)
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -603,6 +613,23 @@ struct SettingsSheet: View {
 
                     Toggle("SponsorBlock (saltar patrocinadores)", isOn: $model.sponsorBlockEnabled)
                         .onChange(of: model.sponsorBlockEnabled) { _ in model.syncConfig() }
+                }
+
+                Section {
+                    premiumStatus("Sin anuncios", "Activa", "rectangle.slash", .green)
+                    premiumStatus("PiP (deslizar abajo · salir de la app)", "Activa", "pip", .green)
+                    premiumStatus("Capítulos del creador", "Según YouTube", "list.bullet", .orange)
+                    premiumStatus("SponsorBlock", "Activa", "forward.end.alt", .green)
+                    premiumStatus("Velocidad 0.25x–2x", "Activa", "speedometer", .green)
+                    premiumStatus("Audio en segundo plano sin PiP", "Según iOS", "music.note", .orange)
+                    premiumStatus("Suscripciones e historial reales", "Requiere cuenta", "person.crop.circle", .orange)
+                    premiumStatus("1080p sin límite (bitrate Premium)", "No disponible", "lock.fill", .red)
+                    premiumStatus("Descargas offline", "No disponible", "arrow.down.circle", .red)
+                } header: {
+                    Text("Funciones Premium (estado real)")
+                } footer: {
+                    Text("Activa = implementada · Según iOS/YouTube = depende del sistema · No disponible = límite de YouTube Premium/DRM en una app web.")
+                        .font(.caption2)
                 }
 
                 Section("Velocidad") {
@@ -707,7 +734,7 @@ struct SettingsSheet: View {
                         Label("Limpiar caché web", systemImage: "trash")
                     }
                 } footer: {
-                    Text("Lumen iOS v5.0 • LumenEmbedEngine + Biblioteca Local")
+                    Text("Lumen " + Self.appVersionString + " • LumenEmbedEngine + Biblioteca Local")
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 6)
                 }
