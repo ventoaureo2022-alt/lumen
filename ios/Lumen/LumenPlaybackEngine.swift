@@ -643,7 +643,7 @@ final class LumenPlaybackEngine: ObservableObject {
         clock.duration = 0
         clock.bufferedFraction = 0
 
-        if mode != .fullscreen {
+        if mode != .fullscreen && mode != .pip {
             mode = .expanded
         }
         onWebPlayerVisibilityChange?(true)
@@ -1509,12 +1509,28 @@ final class LumenPlaybackEngine: ObservableObject {
         }
     }
 
-    /// After a video ends naturally, play the next queued item (manual queue, no login required).
+    /// Plays the queue's next item, otherwise autoplays the related video for the one that ended.
+    /// Works in PiP too: the embed keeps its player (`loadVideoById`) so the floating window stays.
     private func advanceQueue() {
-        guard let next = LumenLocalStore.shared.dequeueNext() else { return }
-        LumenDiag.log("queue next \(next.videoId)")
-        onToast?("Siguiente de la cola")
-        openVideo(videoId: next.videoId, title: next.title, author: next.channelName, channelId: next.channelId)
+        if let next = LumenLocalStore.shared.dequeueNext() {
+            LumenDiag.log("queue next \(next.videoId)")
+            onToast?("Siguiente de la cola")
+            openVideo(videoId: next.videoId, title: next.title, author: next.channelName, channelId: next.channelId)
+            return
+        }
+        guard let endedId = currentVideoId else { return }
+        Task { [weak self] in
+            guard let next = await LumenNextVideoClient.fetchNext(videoId: endedId) else { return }
+            await MainActor.run { [weak self] in
+                guard let self = self,
+                      self.currentVideoId == endedId,
+                      self.mode != .hidden,
+                      !self.isInBackground else { return }
+                LumenDiag.log("autoplay next \(next.videoId)")
+                self.onToast?("Reproduciendo el siguiente")
+                self.openVideo(videoId: next.videoId, title: next.title)
+            }
+        }
     }
 
     private func fetchArtworkAndMetadata(videoId: String) {

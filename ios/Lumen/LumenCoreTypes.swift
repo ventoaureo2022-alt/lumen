@@ -1229,3 +1229,102 @@ enum LumenChapterClient {
         return result
     }
 }
+
+// MARK: - Best-Effort "Play Next" (related video from the watch page, no key/login)
+
+struct LumenNextVideo: Equatable {
+    let videoId: String
+    let title: String
+}
+
+enum LumenNextVideoClient {
+    /// Fetches the first related video for `videoId` from the watch page's `ytInitialData`.
+    /// No API key and no login; returns nil when YouTube refuses or there is nothing suitable.
+    static func fetchNext(videoId: String, excluding: Set<String> = []) async -> LumenNextVideo? {
+        guard let url = URL(string: "https://www.youtube.com/watch?v=\(videoId)") else { return nil }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 5.0
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("CONSENT=YES+cb; SOCS=CAI", forHTTPHeaderField: "Cookie")
+        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let html = String(data: data, encoding: .utf8) else { return nil }
+            return parseNext(videoId: videoId, html: html, excluding: excluding)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func parseNext(videoId: String, html: String, excluding: Set<String>) -> LumenNextVideo? {
+        guard let json = extractJSON(html, marker: "ytInitialData") else { return nil }
+        return findRelated(in: json, current: videoId, excluding: excluding)
+    }
+
+    /// Recursively walks the JSON so the result does not depend on YouTube's exact layout path.
+    private static func findRelated(in json: Any, current: String, excluding: Set<String>) -> LumenNextVideo? {
+        if let dict = json as? [String: Any] {
+            if let renderer = dict["compactVideoRenderer"] as? [String: Any],
+               let vid = renderer["videoId"] as? String,
+               !vid.isEmpty, vid != current, !excluding.contains(vid) {
+                var title = ""
+                if let t = renderer["title"] as? [String: Any] {
+                    title = t["simpleText"] as? String ?? ""
+                    if title.isEmpty, let runs = t["runs"] as? [[String: Any]], let f = runs.first {
+                        title = f["text"] as? String ?? ""
+                    }
+                }
+                return LumenNextVideo(videoId: vid, title: title)
+            }
+            for (_, value) in dict {
+                if let found = findRelated(in: value, current: current, excluding: excluding) { return found }
+            }
+        } else if let arr = json as? [Any] {
+            for value in arr {
+                if let found = findRelated(in: value, current: current, excluding: excluding) { return found }
+            }
+        }
+        return nil
+    }
+
+    private static func extractJSON(_ html: String, marker: String) -> [String: Any]? {
+        guard let range = html.range(of: marker) else { return nil }
+        var idx = range.upperBound
+        while idx < html.endIndex, html[idx] != "{" {
+            idx = html.index(after: idx)
+        }
+        guard idx < html.endIndex else { return nil }
+        guard let data = extractBalancedJSON(html, from: idx) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private static func extractBalancedJSON(_ s: String, from start: String.Index) -> Data? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var idx = start
+        while idx < s.endIndex {
+            let ch = s[idx]
+            if inString {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+            } else {
+                switch ch {
+                case "\"": inString = true
+                case "{", "[": depth += 1
+                case "}", "]":
+                    depth -= 1
+                    if depth == 0 {
+                        let end = s.index(after: idx)
+                        return s[start..<end].data(using: .utf8)
+                    }
+                default: break
+                }
+            }
+            idx = s.index(after: idx)
+        }
+        return nil
+    }
+}
