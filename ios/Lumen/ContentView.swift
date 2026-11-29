@@ -553,6 +553,12 @@ struct LumenPrismMark: View {
 // MARK: - Native Settings Sheet
 
 struct SettingsSheet: View {
+    /// Real bundle version, so the installed build is never ambiguous.
+    private static var appVersionString: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "v\(v) (build \(b))"
+    }
     @ObservedObject var model: LumenWebModel
     @ObservedObject var localStore: LumenLocalStore
     @Environment(\.dismiss) private var dismiss
@@ -656,6 +662,9 @@ struct SettingsSheet: View {
                     }
                     Text("Al iniciar sesión verás tus suscripciones, tu historial y recomendaciones reales de tu cuenta.")
                         .font(.caption)
+                        .foregroundColor(.secondary)
+                    Text("Lumen " + Self.appVersionString)
+                        .font(.caption2)
                         .foregroundColor(.secondary)
                 }
 
