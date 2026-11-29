@@ -878,9 +878,9 @@ final class LumenPlaybackEngine: ObservableObject {
         LumenAudioSession.shared.ensureActive()
         isRestoringFromPiP = false
         isCompactPiPAnchor = false          // never shrink: it leaked 160x90 layouts
-        if !fromPageGesture {
-            embedEngine.enterPictureInPicture() // best effort only; verified below
-        }
+        // NO programmatic `webkitSetPresentationMode` from native: without user activation WebKit
+        // aborts it with an Objective-C exception, which is exactly the crash on the PiP button.
+        // The page already requested it inside a real touchend (or is about to).
         verifyPiPEntry(attempt: 0)
         embedEngine.piPDiagnostics { diag in
             LumenDiag.log("pip diag \(diag)")
@@ -1005,6 +1005,8 @@ final class LumenPlaybackEngine: ObservableObject {
             enterFullscreen()
         case "swipeDown":
             handleSwipeDownGesture()
+        case "pipTap":
+            startCompactPiP(fromPageGesture: true)
         default:
             break
         }

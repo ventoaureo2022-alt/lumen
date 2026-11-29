@@ -491,16 +491,51 @@ final class LumenWebModel: ObservableObject {
 
     // MARK: - Google / YouTube Account State (Shared Cookie Jar)
 
-    /// Reads the shared cookie jar to know whether a Google session exists (SAPISID only exists when signed in).
+    /// Reads the shared cookie jar to know whether a Google session exists. `SAPISID` alone is not
+    /// enough: YouTube marks a real login with `LOGIN_INFO`, and modern Google sessions can be
+    /// HttpOnly (only `__Secure-*PSID` visible), so every known marker is accepted.
     func refreshSignInState() {
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+            let markers: Set<String> = [
+                "SAPISID", "SID", "HSID", "SSID", "APISID",
+                "LOGIN_INFO", "__Secure-1PSID", "__Secure-3PSID",
+                "__Secure-1PAPISID", "__Secure-3PAPISID"
+            ]
             let signed = cookies.contains { cookie in
-                let n = cookie.name
-                return n == "SAPISID" || n == "__Secure-1PSID" || n == "SID"
+                let host = cookie.domain.lowercased()
+                let isGoogleHost = host.contains("google.com") || host.contains("youtube.com")
+                return isGoogleHost && markers.contains(cookie.name)
             }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if self.isSignedIn != signed { self.isSignedIn = signed }
+            }
+        }
+    }
+
+    /// Second, independent signal: ask the YouTube page itself (ytcfg LOGGED_IN / LOGIN_INFO).
+    /// A cookie jar can lag behind a fresh login; the page never does.
+    func refreshSignInStateFromPage() {
+        guard let webView = webView else { return }
+        let js = """
+        (function(){
+          try {
+            if (window.ytcfg && typeof ytcfg.get === 'function') {
+              if (ytcfg.get('LOGGED_IN') === true) return '1';
+            }
+          } catch (e) {}
+          try { return (document.cookie || '').indexOf('LOGIN_INFO') >= 0 ? '1' : '0'; } catch (e) {}
+          return '0';
+        })()
+        """
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self = self, let text = result as? String else { return }
+            DispatchQueue.main.async {
+                if text == "1" {
+                    if !self.isSignedIn { self.isSignedIn = true }
+                } else {
+                    self.refreshSignInState()
+                }
             }
         }
     }
@@ -782,6 +817,7 @@ struct YouTubeWebView: UIViewRepresentable {
                 self.model.syncConfig()
                 self.model.syncWebAudioGuard(expandedActive: self.model.engine.showsExpandedSurface)
                 self.model.refreshSignInState()
+                self.model.refreshSignInStateFromPage()
             }
         }
 

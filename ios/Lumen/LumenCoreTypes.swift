@@ -315,7 +315,36 @@ enum LumenEmbedConfig {
               .ytm-mobile-topbar-renderer,
               ytm-mobile-topbar-renderer,
               ytm-watch-below-the-player,
-              .watch-below-the-player {
+              .watch-below-the-player,
+              .ytp-title-link,
+              .ytp-title-text,
+              .ytp-title-channel-logo,
+              .ytp-title-channel-name,
+              .ytp-chrome-top-buttons,
+              .ytp-sb,
+              .ytp-sb-subscribe,
+              .ytp-sb-unsubscribe,
+              .ytp-settings-menu,
+              .ytp-panel,
+              .ytp-popup,
+              .ytp-tooltip,
+              .ytp-tooltip-bg,
+              .ytp-cards-button,
+              .ytp-sharing-button,
+              .ytp-embed-watermark,
+              .ytp-autonav-endscreen,
+              .ytp-endscreen,
+              .ytp-overlay,
+              .ytp-player-content {
+                display: none !important;
+                opacity: 0 !important;
+                visibility: hidden !important;
+                pointer-events: none !important;
+              }
+              /* Sweep: every remaining YouTube player overlay div (titles, avatars, subscribe,
+                 gradients, buttons) is hidden so only the <video> can ever paint. */
+              #movie_player div[class^="ytp-"],
+              #movie_player div[class*=" ytp-"] {
                 display: none !important;
                 opacity: 0 !important;
                 visibility: hidden !important;
@@ -770,7 +799,11 @@ enum LumenEmbedConfig {
                 var handler = function(ev) {
                   if (!window.__lumenPiPArmed) return;
                   ev.preventDefault(); ev.stopPropagation();
+                  // The ONLY PiP request in the whole app: a real in-page gesture carries the
+                  // user activation WebKit requires. Native then verifies the result and falls
+                  // back to the mini player, so the tap can never be a no-op or a crash.
                   performPiP();
+                  post({ type: 'gesture', action: 'pipTap', value: 0 });
                 };
                 el.addEventListener('touchend', handler, { passive: false });
                 el.addEventListener('click', handler);

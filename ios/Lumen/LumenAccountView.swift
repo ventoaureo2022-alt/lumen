@@ -146,12 +146,17 @@ struct LumenSignInWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            // SAPISID / __Secure-1PSID / SID are only ever present after a real Google
+            // SAPISID / __Secure-*PSID / SID / LOGIN_INFO are only ever present after a real Google
             // login, so their existence in the shared jar means the flow succeeded.
             WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
+                let markers: Set<String> = [
+                    "SAPISID", "SID", "HSID", "SSID", "APISID", "LOGIN_INFO",
+                    "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID"
+                ]
                 let signedIn = cookies.contains { cookie in
-                    let name = cookie.name
-                    return name == "SAPISID" || name == "__Secure-1PSID" || name == "SID"
+                    let host = cookie.domain.lowercased()
+                    let isGoogleHost = host.contains("google.com") || host.contains("youtube.com")
+                    return isGoogleHost && markers.contains(cookie.name)
                 }
                 guard signedIn else { return }
                 DispatchQueue.main.async {

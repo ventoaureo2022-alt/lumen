@@ -830,22 +830,18 @@ struct LumenPlayerView: View {
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
 
-                    // Real control: requests PiP, verifies `webkitPresentationMode` and, when the
-                    // system refuses it, drops to the in-app mini player so the tap always does
-                    // something visible. The swipe-down gesture keeps the in-page (activation) path.
-                    Button {
-                        haptic(.medium)
-                        engine.startCompactPiP()
-                        scheduleHideControls()
-                    } label: {
-                        Image(systemName: engine.isPiPActive ? "pip.exit" : "pip.enter")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(engine.isPiPActive ? coralStart : .white)
-                            .frame(width: pipButtonSide, height: pipButtonSide)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-                    }
-                    .accessibilityLabel(engine.isPiPActive ? "Salir de Picture in Picture" : "Picture in Picture")
+                    // The tap that reaches this glyph is handled INSIDE the page (invisible 34 pt
+                    // hotspot armed exactly here) because WebKit only enters PiP from a real
+                    // in-page gesture; a native request crashes. The page then reports `pipTap`
+                    // so native verifies the result and falls back to the mini player if needed.
+                    Image(systemName: engine.isPiPActive ? "pip.exit" : "pip.enter")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(engine.isPiPActive ? coralStart : .white)
+                        .frame(width: pipButtonSide, height: pipButtonSide)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                        .allowsHitTesting(false)
+                        .accessibilityLabel(engine.isPiPActive ? "Salir de Picture in Picture" : "Picture in Picture")
                 }
                 .padding(.top, hudTopPad)
                 .padding(.horizontal, hudSidePad)
