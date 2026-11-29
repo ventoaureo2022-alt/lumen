@@ -69,6 +69,9 @@ struct ContentView: View {
                         }
                         return CGRect(x: insets.leading, y: insets.top, width: safeW, height: inlineH)
                     }()
+                    // Shorts plays inside the browse WebView, so the root player stays invisible there
+                    // unless the user is explicitly in the expanded/fullscreen surface.
+                    let playerVisible = engine.isVisible && (!model.isShortsRoute || engine.showsExpandedSurface)
                     LumenPlayerView(
                         model: model,
                         engine: engine,
@@ -81,8 +84,11 @@ struct ContentView: View {
                     )
                     .frame(width: rect.width, height: rect.height)
                     .position(x: rect.midX, y: rect.midY)
-                    .opacity(engine.isVisible ? 1 : 0)
-                    .allowsHitTesting(engine.isVisible)
+                    .opacity(playerVisible ? 1 : 0)
+                    .allowsHitTesting(playerVisible)
+                    .onChange(of: engine.mode) { mode in
+                        LumenDiag.log("player rect \(Int(rect.width))x\(Int(rect.height)) @\(Int(rect.minX)),\(Int(rect.minY)) mode=\(mode.rawValue) insets=\(Int(insets.top))/\(Int(insets.bottom))")
+                    }
                 }
                 .ignoresSafeArea()
                 .zIndex(60)
