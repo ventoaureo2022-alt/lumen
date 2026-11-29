@@ -170,7 +170,7 @@ final class LumenPlaybackEngine: ObservableObject {
 
     // In-page gesture scrub bookkeeping (horizontal drag = scrubbing)
     private var scrubBaseTime: Double = 0
-    private var lastScrubSendAt: Date = .distantPast
+    private var scrubPreviewTime: Double?
 
     // Bootstrap & autoplay supervision: never leave the user staring at an endless black spinner.
     private var bootstrapDeadline: DispatchWorkItem?
@@ -964,15 +964,15 @@ final class LumenPlaybackEngine: ObservableObject {
             if scrubBaseTime <= 0 { scrubBaseTime = max(clock.currentTime, 0) }
             let total = max(clock.duration, 1)
             let target = max(0, min(total, scrubBaseTime + value * total * 0.75))
-            let now = Date()
-            if now.timeIntervalSince(lastScrubSendAt) >= 0.05 {
-                lastScrubSendAt = now
-                clock.currentTime = target
-                embedEngine.seekTo(target, allowSeekAhead: true)
-            }
+            // Preview only: the scrubber follows the finger, the media keeps playing until release.
+            scrubPreviewTime = target
+            clock.currentTime = target
         case "scrubEnd":
+            let total = max(clock.duration, 1)
+            let target = max(0, min(total, scrubPreviewTime ?? clock.currentTime))
+            scrubPreviewTime = nil
             scrubBaseTime = 0
-            lastScrubSendAt = .distantPast
+            seek(to: target)
             saveCurrentHistory(force: true)
         case "swipeUp":
             enterFullscreen()

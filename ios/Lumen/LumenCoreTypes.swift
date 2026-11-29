@@ -754,6 +754,7 @@ enum LumenEmbedConfig {
                 + '-webkit-user-select:none !important;user-select:none !important;';
               let active = false, startX = 0, startY = 0, startAt = 0, moved = false;
               let panActive = false, panOrient = 0, lastTapAt = 0, lastTapX = 0, scrubbing = false;
+              let pendingTapTimer = null;
               const W = function() { return Math.max(1, window.innerWidth || 375); };
 
               el.addEventListener('touchstart', function(e) {
@@ -786,17 +787,26 @@ enum LumenEmbedConfig {
                 const dx = t ? (t.clientX - startX) : 0;
                 const dy = t ? (t.clientY - startY) : 0;
                 const dt = Date.now() - startAt;
-                if (scrubbing) { post({ type: 'gesture', action: 'scrubEnd', value: 0 }); return; }
+                if (scrubbing) {
+                  post({ type: 'gesture', action: 'scrubEnd', value: Math.max(-1, Math.min(1, dx / W())) });
+                  return;
+                }
                 if (!panActive && !moved) {
                   const now = Date.now();
-                  if (now - lastTapAt < 300) {
+                  if (now - lastTapAt < 300 && pendingTapTimer) {
+                    clearTimeout(pendingTapTimer);
+                    pendingTapTimer = null;
                     lastTapAt = 0;
                     post({ type: 'gesture', action: (lastTapX < W() * 0.5) ? 'doubleTapLeft' : 'doubleTapRight', value: 0 });
                     return;
                   }
                   lastTapAt = now;
                   lastTapX = t ? t.clientX : 0;
-                  post({ type: 'gesture', action: 'tap', value: 0 });
+                  // Debounce the single tap so a double tap never toggles the HUD twice.
+                  pendingTapTimer = setTimeout(function() {
+                    pendingTapTimer = null;
+                    post({ type: 'gesture', action: 'tap', value: 0 });
+                  }, 230);
                   return;
                 }
                 if (panOrient === -1 && dt < 800) {
