@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
     MARKETING_VERSION: "5.1.0"
-    CURRENT_PROJECT_VERSION: "42"
+    CURRENT_PROJECT_VERSION: "45"
     CODE_SIGNING_ALLOWED: NO
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_IDENTITY: ""
@@ -27,7 +27,7 @@ targets:
       properties:
         CFBundleDisplayName: Lumen
         CFBundleShortVersionString: "5.1.0"
-        CFBundleVersion: "42"
+        CFBundleVersion: "45"
         UILaunchStoryboardName: LaunchScreen
         UIBackgroundModes:
           - audio
