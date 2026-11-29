@@ -6,7 +6,7 @@ import AVKit
 /// AVPlayerLayer, with system automatic PiP when the app goes to background.
 final class LumenPiPController: NSObject, AVPictureInPictureControllerDelegate {
 
-    private let controller: AVPictureInPictureController
+    private var controller: AVPictureInPictureController!
     private let diag: LumenDiag
 
     var onStart: (() -> Void)?
@@ -15,9 +15,10 @@ final class LumenPiPController: NSObject, AVPictureInPictureControllerDelegate {
 
     init?(playerLayer: AVPlayerLayer, diag: LumenDiag = .shared) {
         self.diag = diag
-        self.controller = AVPictureInPictureController(playerLayer: playerLayer)
         super.init()
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return nil }
+        guard let created = AVPictureInPictureController(playerLayer: playerLayer) else { return nil }
+        controller = created
         controller.delegate = self
         setAutomatic(true)
     }

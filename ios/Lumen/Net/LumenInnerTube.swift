@@ -89,7 +89,7 @@ actor LumenInnerTube {
     // MARK: visitor data
 
     func ensureVisitorData(force: Bool = false) async {
-        if !force, let existing = visitorData, Date().timeIntervalSince(visitorStamp) < 6 * 3600 {
+        if !force, visitorData != nil, Date().timeIntervalSince(visitorStamp) < 6 * 3600 {
             return
         }
         guard let url = URL(string: "https://www.youtube.com/") else { return }

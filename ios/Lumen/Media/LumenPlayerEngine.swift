@@ -151,7 +151,7 @@ final class LumenPlayerEngine: ObservableObject {
             player.defaultRate = Float(store.settings.defaultSpeed)
             speed = store.settings.defaultSpeed
             if startAt > 2 {
-                player.seek(to: CMTime(seconds: startAt, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                seek(to: startAt, precise: true)
                 diag.log("player", "reanudando en \(String(format: "%.1f", startAt))s")
             }
             lastAdvanceAt = Date()
