@@ -886,8 +886,8 @@ enum LumenEmbedConfig {
                 if (!panActive && !moved && dt >= 600) {
                   // Deliberate gesture: long-press on the video = PiP. Unambiguous, so a normal
                   // downward swipe (minimize) or leaving the app never pops the floating window.
-                  post({ type: 'gesture', action: 'pipLongPress', value: 0 });
-                  performPiP();
+                  post({ type: 'gesture', action: 'speedBoost', value: 0 });
+                  return;
                   return;
                 }
                 if (!panActive && !moved) {
@@ -912,7 +912,7 @@ enum LumenEmbedConfig {
                   if (dy > 70) {
                     // REAL user activation lives here: run PiP synchronously in the touchend handler.
                     post({ type: 'gesture', action: 'swipeDown', value: 0 });
-                    performPiP();
+                  /* swipe down no longer opens PiP */
                     return;
                   }
                   if (dy < -70) {

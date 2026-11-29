@@ -1032,12 +1032,14 @@ final class LumenPlaybackEngine: ObservableObject {
             enterFullscreen()
         case "swipeDown":
             handleSwipeDownGesture()
-        case "pipTap", "pipLongPress":
-            if autoPiPEnabled {
-                startCompactPiP(fromPageGesture: true)
-            } else {
-                onToast?("PiP desactivado en Ajustes")
+        case "speedBoost":
+            embedEngine.setPlaybackRate(2.0)
+            onToast?("2× mientras se mantiene")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self = self else { return }
+                self.embedEngine.setPlaybackRate(self.playbackRate)
             }
+            break
         default:
             break
         }
