@@ -79,7 +79,7 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
 
         let ucc = WKUserContentController()
         ucc.addUserScript(WKUserScript(
-            source: LumenEmbedConfig.embedFrameCleanerJS,
+            source: LumenEmbedConfig.buildEmbedBridgeScript(initialQuality: .p720, initialRate: 1.0, initialMuted: false),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
@@ -174,17 +174,12 @@ final class LumenEmbedEngine: NSObject, WKScriptMessageHandler, WKNavigationDele
             return
         }
 
-        // Initial bootstrap or recovery reload with official youtube-nocookie.com origin
+        // Initial bootstrap or recovery reload via direct URLRequest with real HTTPS Referer
         isPlayerBootstrapped = false
         isFallbackWatchMode = false
-        let html = LumenEmbedConfig.buildHostHTML(
-            videoId: cleanId,
-            startSeconds: startSeconds,
-            preferredQuality: preferredQuality,
-            playbackRate: playbackRate
-        )
-        let baseURL = URL(string: LumenEmbedConfig.embedOrigin)
-        webView.loadHTMLString(html, baseURL: baseURL)
+        if let req = LumenEmbedConfig.makeEmbedRequest(videoId: cleanId, startSeconds: startSeconds, muted: false) {
+            webView.load(req)
+        }
     }
 
     /// Clean fallback when an uploader explicitly disabled embedding (YouTube Error 101 / 150).

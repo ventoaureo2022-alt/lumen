@@ -252,7 +252,7 @@ jobs:
                   config.mediaTypesRequiringUserActionForPlayback = []
                   let ucc = WKUserContentController()
                   ucc.addUserScript(WKUserScript(
-                      source: LumenEmbedConfig.embedFrameCleanerJS,
+                      source: LumenEmbedConfig.buildEmbedBridgeScript(initialQuality: .p720, initialRate: 1.0, initialMuted: true),
                       injectionTime: .atDocumentStart,
                       forMainFrameOnly: false
                   ))
@@ -299,14 +299,9 @@ jobs:
                   currentTime = 0
                   duration = 0
                   state = .unstarted
-                  let html = LumenEmbedConfig.buildHostHTML(
-                      videoId: videoId,
-                      startSeconds: 0,
-                      preferredQuality: .p720,
-                      playbackRate: 1.0,
-                      muted: true
-                  )
-                  webView.loadHTMLString(html, baseURL: URL(string: LumenEmbedConfig.embedOrigin))
+                  if let req = LumenEmbedConfig.makeEmbedRequest(videoId: videoId, startSeconds: 0, muted: true) {
+                      webView.load(req)
+                  }
               }
 
               func eval(_ js: String) {
