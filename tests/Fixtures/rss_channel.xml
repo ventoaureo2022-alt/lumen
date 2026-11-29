@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCXuqSBlHAE6Xw-yeJA0Tunw"/>
+ <id>yt:channel:XuqSBlHAE6Xw-yeJA0Tunw</id>
+ <yt:channelId>XuqSBlHAE6Xw-yeJA0Tunw</yt:channelId>
+ <title>Linus Tech Tips</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw"/>
+ <author>
+  <name>Linus Tech Tips</name>
+  <uri>https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw</uri>
+ </author>
+ <published>2008-11-25T00:46:52+00:00</published>
+ <entry>
+  <id>yt:video:IIDlBDBn4Bw</id>
+  <yt:videoId>IIDlBDBn4Bw</yt:videoId>
+  <yt:channelId>UCXuqSBlHAE6Xw-yeJA0Tunw</yt:channelId>
+  <title>I am One Failure Away From Data Loss</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=IIDlBDBn4Bw"/>
+  <author>
+   <name>Linus Tech Tips</name>
+   <uri>https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw</uri>
+  </author>
+  <published>2026-11-29T17:00:06+00:00</published>
+  <updated>2026-11-29T17:22:33+00:00</updated>
+  <media:group>
+   <media:title>I am One Failure Away From Data Loss</media:title>
+   <media:content url="https://www.youtube.com/v/IIDlBDBn4Bw?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/IIDlBDBn4Bw/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Thanks to UGREEN for sponsoring this video! Check out their NAS DXP4800 GT and more below:
+UGREEN NAS on Official Store(Up to 28% OFF, 11/19-11/30) https://ai.us.ugreen.com/2Jz1Pj
+UGREEN NAS DXP4800GT(28% OFF, 11/19-11/30)  https://amzn.to/4joQPbR
+UGREEN NAS Series(Up to 28% OFF, 11/19-11/30)  https://amzn.to/4yms5oh
+
+Linus’ home server has limped along in a sorry state for YEARS now. But with HexOS’ Buddy Backup finally in beta, it’s never been easier to start things fresh and keep your data safe!
+
+Discuss on the forum: https://linustechtips.com/topic/1644843-i-am-one-failure-away-from-data-loss/
+
+Check out HexOS here:
+https://www.hexos.com/?utm_source=youtube&amp;utm_medium=video&amp;utm_campaign=ltt_promo_2026_11&amp;utm_content=linus_tech_tips
+
+Check out our Channel Partners:
+
+Secretlab 
+- Grab a TITAN Evo ergonomic gaming chair:  https://lmg.gg/secretlabltt
+- Grab an ATLAS ergonomic office chair:  https://lmg.gg/secretlablttatlas
+
+PIA 
+- Get the VPN of our choice: https://www.piavpn.com/ltt
+
+dbrand 
+- Buy a &quot;Circuit&quot; series skin for your device: https://dbrand.com/pcb
+
+► SHOP LTT PRODUCTS: https://lttstore.com
+► GET EXCLUSIVE CONTENT ON FLOATPLANE: https://lmg.gg/lttfloatplane
+► DIVE DEEPER ON THE LTT LABS WEBSITE: https://lmg.gg/labs
+► SPONSORS, AFFILIATES, AND PARTNERS: https://lmg.gg/partners
+
+Purchases made through some store links may provide some compensation to Linus Media Group. Affiliate links powered in part by https://affilimate.com/?aid=ghz1izbpb
+
+Linus Sebastian is an investor in Framework Computer, Inc and HexOS by Eshtek.
+
+CHAPTERS
+---------------------------------------------------
+0:00 Intro
+2:10 Building the Server
+7:45 Setting Up HexOS
+15:07 Buddy Backup
+22:22 Credits</media:description>
+   <media:community>
+    <media:starRating count="1207" average="5.00" min="1" max="5"/>
+    <media:statistics views="23499"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:vOTsLo-nT5I</id>
+  <yt:videoId>vOTsLo-nT5I</yt:videoId>
+  <yt:channelId>UCXuqSBlHAE6Xw-yeJA0Tunw</yt:channelId>
+  <title>The $40 GTA 6 Gaming Setup is MUCH Better Than You'd Think</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=vOTsLo-nT5I"/>
+  <author>
+   <name>Linus Tech Tips</name>
+   <uri>https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw</uri>
+  </author>
+  <published>2026-11-28T16:45:41+00:00</published>
+  <updated>2026-11-29T02:39:14+00:00</updated>
+  <media:group>
+   <media:title>The $40 GTA 6 Gaming Setup is MUCH Better Than You'd Think</media:title>
+   <media:content url="https://www.youtube.com/v/vOTsLo-nT5I?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/vOTsLo-nT5I/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Get sick deals and a free deck of cards with your dbrand order at https://shortlinus.com
+
+People are out here spending TWO-THOUSAND DOLLARS on consoles to play GTA VI? Nah, we got that forty-dollar Facebook Marketplace special running our games in the cloud. That's just as good... Right?
+
+Discuss on the forum: https://linustechtips.com/topic/1644827-the-cheapest-gta-6-gaming-setup/
+
+Check out our Channel Partners:
+
+Secretlab 
+- Grab a TITAN Evo ergonomic gaming chair:  https://lmg.gg/secretlabltt
+- Grab an ATLAS ergonomic office chair:  https://lmg.gg/secretlablttatlas
+
+PIA 
+- Get the VPN of our choice: https://www.piavpn.com/ltt
+
+dbrand 
+- Buy a &quot;Circuit&quot; series skin for your device: https://dbrand.com/pcb
+
+► SHOP LTT PRODUCTS: https://lttstore.com
+► GET EXCLUSIVE CONTENT ON FLOATPLANE: https://lmg.gg/lttfloatplane
+► DIVE DEEPER ON THE LTT LABS WEBSITE: https://lmg.gg/labs
+► SPONSORS, AFFILIATES, AND PARTNERS: https://lmg.gg/partners
+
+Purchases made through some store links may provide some compensation to Linus Media Group. Affiliate links powered in part by https://affilimate.com/?aid=ghz1izbpb
+
+Linus Sebastian is an investor in Framework Computer, Inc and HexOS by Eshtek.
+
+CHAPTERS
+---------------------------------------------------
+0:00 Intro
+1:33 Streaming to Xbox One
+4:55 Xbox One latency
+7:00 Streaming to Xbox One S
+10:48 Xbox One S latency
+11:02 Xbox One S vs Xbox Series S
+16:04 Is it better on a smaller display?
+18:45 Outro
+
+Correction:
+8:51 The label should be &quot;Xbox Series X&quot;.</media:description>
+   <media:community>
+    <media:starRating count="13123" average="5.00" min="1" max="5"/>
+    <media:statistics views="984584"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:NOgK5Hs_NGs</id>
+  <yt:videoId>NOgK5Hs_NGs</yt:videoId>
+  <yt:channelId>UCXuqSBlHAE6Xw-yeJA0Tunw</yt:channelId>
+  <title>My Investment is on SALE</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/NOgK5Hs_NGs"/>
+  <author>
+   <name>Linus Tech Tips</name>
+   <uri>https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw</uri>
+  </author>
+  <published>2026-11-28T03:42:09+00:00</published>
+  <updated>2026-11-28T08:15:28+00:00</updated>
+  <media:group>
+   <media:title>My Investment is on SALE</media:title>
+   <media:content url="https://www.youtube.com/v/NOgK5Hs_NGs?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/NOgK5Hs_NGs/hqdefault.jpg" width="480" height="360"/>
+   <media:description>HexOS is SO COOL</media:description>
+   <media:community>
+    <media:starRating count="10990" average="5.00" min="1" max="5"/>
+    <media:statistics views="371516"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:dei21VQ_NuU</id>
+  <yt:videoId>dei21VQ_NuU</yt:videoId>
+  <yt:channelId>UCXuqSBlHAE6Xw-yeJA0Tunw</yt:channelId>
+  <title>You Were Right About my Braces</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=dei21VQ_NuU"/>
+  <author>
+   <name>Linus Tech Tips</name>
+   <uri>https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw</uri>
+  </author>
+  <published>2026-11-27T18:06:34+00:00</published>
+  <updated>2026-11-29T10:35:02+00:00</updated>
+  <media:group>
+   <media:title>You Were Right About my Braces</media:title>
+   <media:content url="https://www.youtube.com/v/dei21VQ_NuU?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/dei21VQ_NuU/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Check out usmile's Black Friday sale and save up to 50% off using our links!
+usmile D50 OralCam Electric Toothbrush - https://geni.us/ND26
+usmile C10 Portable Water Flosser - https://geni.us/SAxKB
+usmile C30 Cordless Water Flosser - https://geni.us/PpMAa
+
+Linus’ braces are finally GONE. He can now say “Lossless Scaling” properly, hallelujah! But why did he get adult braces? Why did he go with those specific braces? What retainers did he choose? And what will our usmile toothbrush think about his pearly whites?!
+
+Discuss on the forum: https://linustechtips.com/topic/1644805-you-were-right-about-my-braces/
+
+Check out our Channel Partners:
+
+Secretlab 
+- Grab a TITAN Evo ergonomic gaming chair:  https://lmg.gg/secretlabltt
+- Grab an ATLAS ergonomic office chair:  https://lmg.gg/secretlablttatlas
+
+PIA 
+- Get the VPN of our choice: https://www.piavpn.com/ltt
+
+dbrand 
+- Buy a &quot;Circuit&quot; series skin for your device: https://dbrand.com/pcb
+
+► SHOP LTT PRODUCTS: https://lttstore.com
+► GET EXCLUSIVE CONTENT ON FLOATPLANE: https://lmg.gg/lttfloatplane
+► DIVE DEEPER ON THE LTT LABS WEBSITE: https://lmg.gg/labs
+► SPONSORS, AFFILIATES, AND PARTNERS: https://lmg.gg/partners
+
+Purchases made through some store links may provide some compensation to Linus Media Group. Affiliate links powered in part by https://affilimate.com/?aid=ghz1izbpb
+
+Linus Sebastian is an investor in Framework Computer, Inc and HexOS by Eshtek.
+
+CHAPTERS
+---------------------------------------------------
+0:00 Intro
+1:05 The braces
+6:30 Removing the braces
+7:51 They're off!! 
+12:35 Retainer choice 
+14:50 Outro</media:description>
+   <media:community>
+    <media:starRating count="21383" average="5.00" min="1" max="5"/>
+    <media:statistics views="1367638"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:Q2oRXBBlnwM</id>
+  <yt:videoId>Q2oRXBBlnwM</yt:videoId>
+  <yt:channelId>UCXuqSBlHAE6Xw-yeJA0Tunw</yt:channelId>
+  <title>3 DJI M5T Features That Work Together</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/Q2oRXBBlnwM"/>
+  <author>
+   <name>Linus Tech Tips</name>
+   <uri>https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw</uri>
+  </author>
+  <published>2026-11-27T16:45:33+00:00</published>
+  <updated>2026-11-28T08:44:36+00:00</updated>
+  <media:group>
+   <media:title>3 DJI M5T Features That Work Together</media:title>
+   <media:content url="https://www.youtube.com/v/Q2oRXBBlnwM?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/Q2oRXBBlnwM/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Thanks to @DJIEnterprise  for sponsoring this short. Learn more about the DJI Matrice 5T: lmg.gg/M5T
+
+#M5T #DJIMatrice5T #djienterprise</media:description>
+   <media:community>
+    <media:starRating count="3197" average="5.00" min="1" max="5"/>
+    <media:statistics views="95523"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>

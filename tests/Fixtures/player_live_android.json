@@ -1,0 +1,30 @@
+{
+  "playabilityStatus": {
+    "status": "OK"
+  },
+  "videoDetails": {
+    "videoId": "t3fvgmDDmdc",
+    "title": "LIVE TEST",
+    "lengthSeconds": "0",
+    "isLiveContent": true,
+    "author": "Test Channel",
+    "channelId": "UCtest00000000000000000"
+  },
+  "streamingData": {
+    "expiresInSeconds": 21600,
+    "hlsManifestUrl": "https://example.invalid/live.m3u8",
+    "adaptiveFormats": [
+      {
+        "itag": 137,
+        "url": "https://example.invalid/video/137.mp4",
+        "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+        "bitrate": 4334157,
+        "width": 1920,
+        "height": 1080,
+        "contentLength": "80911999",
+        "qualityLabel": "1080p",
+        "fps": 30
+      }
+    ]
+  }
+}

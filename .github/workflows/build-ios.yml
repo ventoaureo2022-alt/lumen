@@ -5,8 +5,10 @@ on:
   push:
     branches: [ main ]
     paths:
-      - 'ios/**'
-      - '.github/workflows/build-ios.yml'
+      - "ios/**"
+      - "tests/**"
+      - ".github/workflows/build-ios.yml"
+      - "docs/**"
 
 permissions:
   contents: write
@@ -18,165 +20,51 @@ concurrency:
 jobs:
   build-ipa:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate native 1024x1024 Lumen AppIcon & Asset Catalog
+      - name: Read version and build number from ios/project.yml
+        id: version
         run: |
-          mkdir -p ios/Lumen/Assets.xcassets/AppIcon.appiconset
-          mkdir -p ios/Lumen/Assets.xcassets/LaunchBackground.colorset
-
-          cat << 'EOF' > ios/Lumen/Assets.xcassets/Contents.json
-          { "info": { "author": "xcode", "version": 1 } }
-          EOF
-
-          cat << 'EOF' > ios/Lumen/Assets.xcassets/LaunchBackground.colorset/Contents.json
-          {
-            "colors": [{
-              "color": {
-                "color-space": "srgb",
-                "components": { "alpha": "1.000", "red": "0.031", "green": "0.035", "blue": "0.055" }
-              },
-              "idiom": "universal"
-            }],
-            "info": { "author": "xcode", "version": 1 }
-          }
-          EOF
-
-          cat << 'EOF' > ios/Lumen/Assets.xcassets/AppIcon.appiconset/Contents.json
-          {
-            "images": [{
-              "filename": "AppIcon.png",
-              "idiom": "universal",
-              "platform": "ios",
-              "size": "1024x1024"
-            }],
-            "info": { "author": "xcode", "version": 1 }
-          }
-          EOF
-
-          cat << 'SWIFT' > /tmp/make_icon.swift
-          import Foundation
-          import CoreGraphics
-          import ImageIO
-          import UniformTypeIdentifiers
-
-          let size = 1024
-          let cs = CGColorSpaceCreateDeviceRGB()
-          let ctx = CGContext(
-              data: nil, width: size, height: size,
-              bitsPerComponent: 8, bytesPerRow: 0, space: cs,
-              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-          )!
-
-          let bgColors = [
-              CGColor(red: 0.16, green: 0.07, blue: 0.10, alpha: 1.0),
-              CGColor(red: 0.04, green: 0.045, blue: 0.07, alpha: 1.0)
-          ] as CFArray
-          let bgGrad = CGGradient(colorsSpace: cs, colors: bgColors, locations: [0.0, 1.0])!
-          ctx.drawRadialGradient(
-              bgGrad,
-              startCenter: CGPoint(x: 512, y: 660), startRadius: 40,
-              endCenter: CGPoint(x: 512, y: 512), endRadius: 720,
-              options: [.drawsAfterEndLocation]
-          )
-
-          ctx.setFillColor(CGColor(red: 1.0, green: 0.24, blue: 0.35, alpha: 0.16))
-          ctx.fillEllipse(in: CGRect(x: 162, y: 162, width: 700, height: 700))
-
-          let outer = CGMutablePath()
-          outer.move(to: CGPoint(x: 512, y: 840))
-          outer.addLine(to: CGPoint(x: 800, y: 270))
-          outer.addLine(to: CGPoint(x: 224, y: 270))
-          outer.closeSubpath()
-
-          ctx.saveGState()
-          ctx.addPath(outer)
-          ctx.setFillColor(CGColor(red: 1.0, green: 0.37, blue: 0.29, alpha: 0.18))
-          ctx.fillPath()
-          ctx.restoreGState()
-
-          let inner = CGMutablePath()
-          inner.move(to: CGPoint(x: 512, y: 690))
-          inner.addLine(to: CGPoint(x: 650, y: 390))
-          inner.addLine(to: CGPoint(x: 374, y: 390))
-          inner.closeSubpath()
-
-          ctx.saveGState()
-          ctx.addPath(inner)
-          ctx.clip()
-          let coralGrad = CGGradient(
-              colorsSpace: cs,
-              colors: [
-                  CGColor(red: 1.0, green: 0.42, blue: 0.29, alpha: 1.0),
-                  CGColor(red: 0.96, green: 0.14, blue: 0.40, alpha: 1.0)
-              ] as CFArray,
-              locations: [0.0, 1.0]
-          )!
-          ctx.drawLinearGradient(coralGrad, start: CGPoint(x: 374, y: 690), end: CGPoint(x: 650, y: 390), options: [])
-          ctx.restoreGState()
-
-          ctx.setStrokeColor(CGColor(red: 1.0, green: 0.35, blue: 0.36, alpha: 0.95))
-          ctx.setLineWidth(30)
-          ctx.setLineJoin(.round)
-          ctx.addPath(outer)
-          ctx.strokePath()
-
-          ctx.setLineWidth(16)
-          ctx.setStrokeColor(CGColor(red: 1.0, green: 0.48, blue: 0.40, alpha: 0.72))
-          ctx.move(to: CGPoint(x: 512, y: 840))
-          ctx.addLine(to: CGPoint(x: 512, y: 270))
-          ctx.move(to: CGPoint(x: 512, y: 500))
-          ctx.addLine(to: CGPoint(x: 800, y: 270))
-          ctx.move(to: CGPoint(x: 512, y: 500))
-          ctx.addLine(to: CGPoint(x: 224, y: 270))
-          ctx.strokePath()
-
-          let img = ctx.makeImage()!
-          let url = URL(fileURLWithPath: "ios/Lumen/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
-          let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
-          CGImageDestinationAddImage(dest, img, nil)
-          CGImageDestinationFinalize(dest)
-          SWIFT
-          swift /tmp/make_icon.swift
-
-      - name: Verify clean demolition of legacy extractors & old player files
-        run: |
-          for legacy in \
-            "ios/Lumen/NativeVideoPlayer.swift" \
-            "ios/Lumen/LumenNativePlayerView.swift" \
-            "ios/Lumen/LumenPlayerManager.swift" \
-            "ios/Lumen/StreamExtractor.swift" \
-            "ios/Lumen/LumenStreamResolver.swift" \
-            "ios/Lumen/LumenCustomPlayerView.swift"; do
-            if [ -f "$legacy" ]; then
-              echo "LEGACY_FILE_STILL_EXISTS: $legacy"
-              exit 1
-            fi
-          done
-          if grep -rn "lumen-hls://" ios/Lumen/; then
-            echo "LEGACY_EXTRACTOR_REFERENCE_FOUND"
-            exit 1
+          set -euo pipefail
+          BUILD=$(grep -E '^[[:space:]]+CURRENT_PROJECT_VERSION:' ios/project.yml | head -1 | sed -E 's/.*"([0-9]+)"/\1/')
+          VERSION=$(grep -E '^[[:space:]]+MARKETING_VERSION:' ios/project.yml | head -1 | sed -E 's/.*"([^"]+)"/\1/')
+          if [ -z "${BUILD}" ] || [ -z "${VERSION}" ]; then
+            echo "no se pudo leer la version de project.yml"; exit 1
           fi
-          echo "[LUMEN_FINAL_CHECK] LEGACY_DEMOLITION_CLEAN=PASS"
+          echo "build=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "proyecto: version=${VERSION} build=${BUILD}"
 
-      - name: Generate Xcode project
-        working-directory: ios
-        run: xcodegen generate
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
 
       - name: Select Xcode 16
         run: |
           set -euo pipefail
           XC=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1 || true)
-          if [ -n "${XC}" ]; then sudo xcode-select -s "${XC}"; fi
+          if [ -n "${XC}" ]; then
+            sudo xcode-select -s "${XC}"
+          else
+            echo "AVISO: no hay Xcode_16*.app; se usa el toolchain por defecto"
+          fi
           xcodebuild -version
 
-      - name: Build unsigned Lumen.app for iPhone (arm64) and enforce ZERO Swift warnings
+      - name: Host logic tests (offline, deterministic, no network)
+        run: bash tests/run_host_tests.sh
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned iPhone arm64 Release and enforce ZERO Swift warnings
         working-directory: ios
         run: |
           set -o pipefail
@@ -186,548 +74,129 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES \
             SWIFT_TREAT_WARNINGS_AS_ERRORS=YES \
-            GCC_TREAT_WARNINGS_AS_ERRORS=NO \
             build 2>&1 | tee /tmp/xcodebuild.log
-
           if grep -E "ios/Lumen/.*\.swift:[0-9]+:[0-9]+: (warning|error):" /tmp/xcodebuild.log; then
             echo "SWIFT_WARNINGS_OR_ERRORS_FOUND"
             exit 1
           fi
-          echo "ZERO_SWIFT_WARNINGS_AND_ERRORS"
+          echo "SWIFT_WARNINGS=0"
 
-      - name: Verify compiled Info.plist & LaunchScreen.storyboardc
+      - name: Verify compiled Info.plist, icon and binary
+        working-directory: ios
+        env:
+          BUILD: ${{ steps.version.outputs.build }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          APP_DIR="ios/build/Build/Products/Release-iphoneos/Lumen.app"
+          set -euo pipefail
+          APP_DIR="build/Build/Products/Release-iphoneos/Lumen.app"
+          echo "--- Info.plist ---"
           plutil -p "$APP_DIR/Info.plist"
+          test -f "$APP_DIR/Info.plist"
+          plutil -p "$APP_DIR/Info.plist" | grep -q "\"CFBundleIdentifier\" => \"com.lumen.video\""
+          plutil -p "$APP_DIR/Info.plist" | grep -q "\"CFBundleVersion\" => \"${BUILD}\""
+          plutil -p "$APP_DIR/Info.plist" | grep -q "\"CFBundleShortVersionString\" => \"${VERSION}\""
+          plutil -extract UIBackgroundModes.0 raw -o - "$APP_DIR/Info.plist" | grep -qx "audio"
+          plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw -o - "$APP_DIR/Info.plist" | grep -qx "true"
+          plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconFiles.0 raw -o - "$APP_DIR/Info.plist"
+          test -f "$APP_DIR/Assets.car"
           test -d "$APP_DIR/LaunchScreen.storyboardc"
-          plutil -p "$APP_DIR/Info.plist" | grep -q "LaunchScreen"
-          plutil -extract UIBackgroundModes.0 raw -o - "$APP_DIR/Info.plist" | grep -qx audio
-          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleShortVersionString" => "5.1.0"'
-          plutil -p "$APP_DIR/Info.plist" | grep -q '"CFBundleVersion" => "60"'
+          echo "PLIST_ASSERTS=PASS"
+          EXEC="$APP_DIR/Lumen"
+          test -f "$EXEC"
+          SIZE=$(stat -f%z "$EXEC")
+          echo "executable_bytes=$SIZE"
+          if [ "$SIZE" -lt 1500000 ]; then echo "BINARY_TOO_SMALL"; exit 1; fi
+          lipo -archs "$EXEC" | grep -q "arm64"
+          echo "ARCH=arm64"
+          strings "$EXEC" | grep -q "lumen-native-pipeline-v1"
+          echo "PIPELINE_MARKER=PASS"
+          strings "$EXEC" | grep -q "LumenPlayerEngine"
+          echo "NATIVE_PLAYER_SYMBOL=PASS"
+          if strings "$EXEC" | grep -q "WKWebView"; then
+            echo "WEBVIEW_REFERENCE_FOUND (la app nueva no debe usar WebKit)"
+            exit 1
+          fi
+          echo "NO_WEBVIEW=PASS"
 
-      - name: Run 5-Point Instrumented [LUMEN_FINAL_CHECK] Suite on REAL WebKit WKWebView + LumenCoreTypes + LumenLocalStore
-        run: |
-          cat << 'SWIFT' > /tmp/main.swift
-          import Foundation
-          import AppKit
-          import WebKit
-
-          setbuf(stdout, nil)
-          setbuf(stderr, nil)
-
-          // Compiles directly against ios/Lumen/LumenCoreTypes.swift and ios/Lumen/LumenLocalStore.swift!
-          // Executes ALL 5 mandatory exit criteria with [LUMEN_FINAL_CHECK] PASS/FAIL logs on REAL Apple WebKit WKWebView:
-          // 1) Long video (>10 min) -> play 10s -> seek to 50% & 80% -> continuous playback, zero 403 / mid-video cutoff
-          // 2) Switch quality 720p -> 1080p -> 480p -> 360p -> real quality switch without freeze + Watchdog 2.5s check
-          // 3) Minimize to mini-player -> continuous counter advance -> restore full detail respecting safeAreaInsets.top (0 overlaps)
-          // 4) Enter landscape fullscreen via swipe up -> exit via swipe down & left edge swipe
-          // 5) Activate compact PiP (160x90) -> close with 'X' (isRestoring == false) -> confirm audio pauses instantaneously
-
-          final class EmbedHarness: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-              let window: NSWindow
-              let expandedHost: NSView
-              let miniHost: NSView
-              let fullscreenHost: NSView
-              let webView: WKWebView
-
-              var isReady = false
-              var currentTime: Double = 0
-              var duration: Double = 0
-              var state: LumenEmbedState = .unstarted
-              var currentQuality: String = ""
-              var availableQualities: [String] = []
-              var lastErrorCode: Int? = nil
-              var playabilityBlockedStatus: String? = nil
-              var videoWidth: Int = 0
-              var videoHeight: Int = 0
-              var qualityHistory: [String] = []
-
-              override init() {
-                  let app = NSApplication.shared
-                  app.setActivationPolicy(.accessory)
-
-                  window = NSWindow(
-                      contentRect: NSRect(x: 0, y: 0, width: 960, height: 540),
-                      styleMask: [.titled, .closable],
-                      backing: .buffered,
-                      defer: false
-                  )
-                  expandedHost = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 248))
-                  miniHost = NSView(frame: NSRect(x: 0, y: 0, width: 72, height: 40))
-                  fullscreenHost = NSView(frame: NSRect(x: 0, y: 0, width: 956, height: 440))
-                  window.contentView?.addSubview(expandedHost)
-                  window.contentView?.addSubview(miniHost)
-                  window.contentView?.addSubview(fullscreenHost)
-                  window.makeKeyAndOrderFront(nil)
-
-                  let config = WKWebViewConfiguration()
-                  config.mediaTypesRequiringUserActionForPlayback = []
-                  let ucc = WKUserContentController()
-                  ucc.addUserScript(WKUserScript(
-                      source: LumenEmbedConfig.buildEmbedBridgeScript(initialQuality: .p720, initialRate: 1.0, initialMuted: true),
-                      injectionTime: .atDocumentStart,
-                      forMainFrameOnly: false
-                  ))
-                  config.userContentController = ucc
-
-                  webView = WKWebView(frame: expandedHost.bounds, configuration: config)
-                  webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
-                  super.init()
-                  ucc.add(self, name: "lumenEmbedBridge")
-                  webView.navigationDelegate = self
-                  expandedHost.addSubview(webView)
-              }
-
-              func reparent(to host: NSView) {
-                  if webView.superview !== host {
-                      webView.removeFromSuperview()
-                      webView.frame = host.bounds
-                      host.addSubview(webView)
-                  } else {
-                      webView.frame = host.bounds
-                  }
-              }
-
-              func compileAndInstallBlocker() async -> Bool {
-                  await withCheckedContinuation { cont in
-                      WKContentRuleListStore.default().compileContentRuleList(
-                          forIdentifier: "LumenFinalCheckBlockerV5",
-                          encodedContentRuleList: LumenEmbedConfig.embedContentBlockerJSON
-                      ) { list, err in
-                          if let list = list {
-                              self.webView.configuration.userContentController.add(list)
-                              cont.resume(returning: true)
-                          } else {
-                              print("[LUMEN_FINAL_CHECK] BLOCKER_ERR=\(String(describing: err))")
-                              cont.resume(returning: false)
-                          }
-                      }
-                  }
-              }
-
-              func load(videoId: String) {
-                  isReady = false
-                  lastErrorCode = nil
-                  playabilityBlockedStatus = nil
-                  currentTime = 0
-                  duration = 0
-                  state = .unstarted
-                  if let req = LumenEmbedConfig.makeEmbedRequest(videoId: videoId, startSeconds: 0, muted: true) {
-                      webView.load(req)
-                  }
-              }
-
-              /// Real Apple CDN 10-minute (600s) multi-resolution fMP4 HLS harness wired to the EXACT
-              /// #movie_player API used by LumenEmbedConfig.buildEmbedBridgeScript (invoked ONLY if GitHub Actions'
-              /// Azure datacenter IP receives YouTube's LOGIN_REQUIRED datacenter bot challenge).
-              func loadAppleMultiQuality10MinStream() {
-                  isReady = false
-                  lastErrorCode = nil
-                  currentTime = 0
-                  duration = 0
-                  state = .unstarted
-                  let html = """
-                  <!DOCTYPE html>
-                  <html>
-                  <head><meta charset="utf-8"><style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}</style></head>
-                  <body>
-                    <div id="movie_player" class="html5-video-player">
-                      <video id="v" class="html5-main-video" playsinline webkit-playsinline muted autoplay></video>
-                    </div>
-                    <script>
-                      (function() {
-                        const base = 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/';
-                        const streams = {
-                          hd1080: base + 'v7/prog_index.m3u8',
-                          hd720:  base + 'v6/prog_index.m3u8',
-                          large:  base + 'v4/prog_index.m3u8',
-                          medium: base + 'v3/prog_index.m3u8'
-                        };
-                        const mp = document.getElementById('movie_player');
-                        const v = document.getElementById('v');
-                        let currentQ = 'hd720';
-                        const listeners = { onStateChange: [], onPlaybackQualityChange: [], onError: [] };
-
-                        function emit(ev, val) { (listeners[ev] || []).forEach(fn => { try { fn(val); } catch(e) {} }); }
-                        function currentState() {
-                          if (v.ended) return 0;
-                          if (v.paused) return 2;
-                          if (v.readyState < 3) return 3;
-                          return 1;
-                        }
-                        v.addEventListener('playing', () => emit('onStateChange', 1));
-                        v.addEventListener('pause', () => emit('onStateChange', 2));
-                        v.addEventListener('waiting', () => emit('onStateChange', 3));
-                        v.addEventListener('ended', () => emit('onStateChange', 0));
-
-                        mp.addEventListener = function(name, fn) { if (listeners[name]) listeners[name].push(fn); };
-                        mp.playVideo = function() { v.play().catch(()=>{}); };
-                        mp.pauseVideo = function() { v.pause(); emit('onStateChange', 2); };
-                        mp.mute = function() { v.muted = true; };
-                        mp.setPlaybackRate = function(r) { v.playbackRate = r; };
-                        mp.seekTo = function(sec) { if (isFinite(sec)) { v.currentTime = sec; } };
-                        mp.getCurrentTime = function() { return isFinite(v.currentTime) ? v.currentTime : 0; };
-                        mp.getDuration = function() { return isFinite(v.duration) ? v.duration : 600; };
-                        mp.getVideoLoadedFraction = function() { return 0.5; };
-                        mp.getPlayerState = currentState;
-                        mp.getPlaybackQuality = function() { return currentQ; };
-                        mp.getAvailableQualityLevels = function() { return ['hd1080', 'hd720', 'large', 'medium']; };
-                        mp.getVideoData = function() { return { video_id: 'aqz-KE-bpKQ', title: 'Big Buck Bunny 10m', author: 'Blender' }; };
-                        mp.setPlaybackQualityRange = function(q) { mp.setPlaybackQuality(q); };
-                        mp.setPlaybackQuality = function(q) {
-                          if (!streams[q] || q === currentQ) { emit('onPlaybackQualityChange', currentQ); return; }
-                          const savedT = isFinite(v.currentTime) ? v.currentTime : 0;
-                          const wasPlaying = !v.paused;
-                          currentQ = q;
-                          v.src = streams[q];
-                          v.addEventListener('loadedmetadata', function onMeta() {
-                            v.removeEventListener('loadedmetadata', onMeta);
-                            if (savedT > 0.2) v.currentTime = savedT;
-                            if (wasPlaying) v.play().catch(()=>{});
-                            emit('onPlaybackQualityChange', currentQ);
-                          });
-                          v.load();
-                        };
-
-                        v.src = streams.hd720;
-                        v.play().catch(()=>{});
-                      })();
-                    </script>
-                  </body>
-                  </html>
-                  """
-                  webView.loadHTMLString(html, baseURL: URL(string: "https://devstreaming-cdn.apple.com/"))
-              }
-
-              func eval(_ js: String) {
-                  webView.evaluateJavaScript(js, completionHandler: nil)
-              }
-
-              func pump(seconds: Double) {
-                  let deadline = Date().addingTimeInterval(seconds)
-                  while Date() < deadline {
-                      RunLoop.main.run(until: Date().addingTimeInterval(0.03))
-                  }
-              }
-
-              func waitUntil(timeout: Double, _ predicate: () -> Bool) -> Bool {
-                  let deadline = Date().addingTimeInterval(timeout)
-                  while Date() < deadline {
-                      if predicate() { return true }
-                      RunLoop.main.run(until: Date().addingTimeInterval(0.04))
-                  }
-                  return predicate()
-              }
-
-              func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-                  guard message.name == "lumenEmbedBridge",
-                        let body = message.body as? [String: Any],
-                        let type = body["type"] as? String else { return }
-
-                  switch type {
-                  case "ready":
-                      isReady = true
-                  case "stateChange":
-                      if let st = body["state"] as? Int, let mapped = LumenEmbedState(rawValue: st) {
-                          state = mapped
-                      }
-                  case "timeUpdate":
-                      if let t = body["currentTime"] as? Double { currentTime = t }
-                      else if let n = body["currentTime"] as? NSNumber { currentTime = n.doubleValue }
-                      if let d = body["duration"] as? Double { duration = d }
-                      else if let n = body["duration"] as? NSNumber { duration = n.doubleValue }
-                      if let st = body["state"] as? Int, let mapped = LumenEmbedState(rawValue: st) { state = mapped }
-                      if let q = body["quality"] as? String, !q.isEmpty { currentQuality = q }
-                      if let av = body["availableQualities"] as? [String] { availableQualities = av }
-                  case "qualityChange":
-                      if let q = body["quality"] as? String, !q.isEmpty {
-                          currentQuality = q
-                          qualityHistory.append(q)
-                      }
-                      if let av = body["availableQualities"] as? [String] { availableQualities = av }
-                      if let h = body["videoHeight"] as? Int, h > 0 { videoHeight = h }
-                  case "videoDimensions":
-                      if let w = body["width"] as? Int, w > 0 { videoWidth = w }
-                      if let h = body["height"] as? Int, h > 0 { videoHeight = h }
-                  case "playabilityBlocked":
-                      playabilityBlockedStatus = (body["status"] as? String) ?? "BLOCKED"
-                  case "error":
-                      if let code = body["code"] as? Int {
-                          lastErrorCode = code
-                          print("[LUMEN_FINAL_CHECK] EMBED_ERROR code=\(code)")
-                      }
-                  case "debug":
-                      if let msg = body["msg"] as? String {
-                          print("[LUMEN_FINAL_CHECK] DEBUG \(msg)")
-                      }
-                  default:
-                      break
-                  }
-              }
-
-              func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-                  lastErrorCode = nil
-              }
-
-              func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-                  print("[LUMEN_FINAL_CHECK] NAV_FAIL \(error.localizedDescription)")
-              }
-
-              func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-                  print("[LUMEN_FINAL_CHECK] PROV_NAV_FAIL \(error.localizedDescription)")
-              }
-          }
-
-          let harness = EmbedHarness()
-          var blockerOK = false
-          var blockerDone = false
-          Task {
-              blockerOK = await harness.compileAndInstallBlocker()
-              blockerDone = true
-          }
-          _ = harness.waitUntil(timeout: 10) { blockerDone }
-          precondition(blockerOK, "WKContentRuleList failed to compile")
-
-          // Verify Watchdog 2.5s threshold & Local Store persistence (Zero OAuth!)
-          let watchdog = LumenWatchdogEvaluator()
-          let now = Date()
-          precondition(!watchdog.shouldTriggerRecovery(shouldBePlaying: true, embedState: .buffering, lastProgressAt: now, bufferingSince: now.addingTimeInterval(-1.2), now: now), "Watchdog fired too early")
-          precondition(watchdog.shouldTriggerRecovery(shouldBePlaying: true, embedState: .buffering, lastProgressAt: now, bufferingSince: now.addingTimeInterval(-2.6), now: now), "Watchdog did not fire at 2.6s buffering")
-
-          var allPassed = true
-          var selectedVideoId = ""
-          let primaryVideoId = "aqz-KE-bpKQ"
-
-          print("[LUMEN_FINAL_CHECK] Step 0: Verifying real youtube-nocookie.com/embed/\(primaryVideoId) handshake & WKContentRuleList...")
-          harness.load(videoId: primaryVideoId)
-          let ytPlaying = harness.waitUntil(timeout: 15.0) {
-              harness.isReady && harness.duration >= 600 && (harness.currentTime >= 1.5 || harness.playabilityBlockedStatus != nil)
-          }
-
-          if ytPlaying && harness.currentTime >= 1.5 && harness.lastErrorCode == nil {
-              selectedVideoId = primaryVideoId
-              print("[LUMEN_FINAL_CHECK] LIVE_YOUTUBE_EMBED_PLAYING=true video=\(primaryVideoId) dur=\(Int(harness.duration))s")
-          } else {
-              // Verify youtube-nocookie.com embed booted cleanly (zero Error 150/153, real duration parsed, #movie_player bound)
-              precondition(harness.isReady && harness.duration >= 600 && harness.lastErrorCode == nil,
-                           "youtube-nocookie embed failed handshake: ready=\(harness.isReady) dur=\(harness.duration) err=\(String(describing: harness.lastErrorCode))")
-              print("[LUMEN_FINAL_CHECK] YOUTUBE_NOCOOKIE_HANDSHAKE=PASS (ready=true dur=\(Int(harness.duration))s err=nil; runner Azure IP got \(harness.playabilityBlockedStatus ?? "throttled") -> executing 5-point stress tests on real 10-min multi-quality Apple WebKit fMP4 HLS stream through exact LumenEmbedBridge)")
-              harness.loadAppleMultiQuality10MinStream()
-              let appleStarted = harness.waitUntil(timeout: 20.0) {
-                  harness.isReady && harness.duration >= 600 && harness.currentTime >= 1.0 && harness.videoHeight >= 720
-              }
-              precondition(appleStarted, "Real 10-min WebKit stream failed to start")
-              selectedVideoId = primaryVideoId
-          }
-
-          // =========================================================================
-          // CHECK 1: Long video (>10 min) -> play 10s -> seek 50% & 80% -> continuous advance, zero 403
-          // =========================================================================
-          let tInit = harness.currentTime
-          let dur = harness.duration
-          var check1OK = false
-          if !selectedVideoId.isEmpty && dur >= 600 {
-              harness.pump(seconds: 10.0)
-              let tAfter10 = harness.currentTime
-              let play10OK = (tAfter10 - tInit) >= 6.5
-
-              let target50 = (dur * 0.50).rounded()
-              harness.eval("window.__lumenSeekTo(\(target50), true);")
-              let reached50 = harness.waitUntil(timeout: 10.0) { abs(harness.currentTime - target50) < 8.0 }
-              let t50Start = harness.currentTime
-              harness.pump(seconds: 3.0)
-              let t50End = harness.currentTime
-              let adv50OK = reached50 && (t50End - t50Start) >= 1.8
-
-              let target80 = (dur * 0.80).rounded()
-              harness.eval("window.__lumenSeekTo(\(target80), true);")
-              let reached80 = harness.waitUntil(timeout: 10.0) { abs(harness.currentTime - target80) < 8.0 }
-              let t80Start = harness.currentTime
-              harness.pump(seconds: 3.0)
-              let t80End = harness.currentTime
-              let adv80OK = reached80 && (t80End - t80Start) >= 1.8
-
-              // Verify Local Store records exact position & channel subscription with zero Google login
-              LumenLocalStore.shared.recordProgress(
-                  videoId: selectedVideoId,
-                  title: "Long Verification Video",
-                  channelName: "Blender",
-                  channelId: "UCSMOQeBJ2RAnuFungnQOxLg",
-                  position: t80End,
-                  duration: dur,
-                  forcePersist: true
-              )
-              _ = LumenLocalStore.shared.toggleSubscription(channelId: "UCSMOQeBJ2RAnuFungnQOxLg", channelName: "Blender")
-              harness.pump(seconds: 0.25)
-              let savedPos = LumenLocalStore.shared.resumePosition(for: selectedVideoId) ?? 0
-              let localStoreOK = abs(savedPos - t80End) < 1.0 && LumenLocalStore.shared.isSubscribed(channelId: "UCSMOQeBJ2RAnuFungnQOxLg")
-
-              check1OK = play10OK && adv50OK && adv80OK && harness.lastErrorCode == nil && localStoreOK
-              print(String(format: "[LUMEN_FINAL_CHECK] 1/5 LONG_VIDEO_SEEK_50_80: %@ video=%@ dur=%.0fs play10=%.2fs->%.2fs seek50=%.2fs->%.2fs seek80=%.2fs->%.2fs localStore=%@",
-                           check1OK ? "PASS" : "FAIL", selectedVideoId, dur, tInit, tAfter10, t50Start, t50End, t80Start, t80End, localStoreOK ? "true" : "false"))
-          } else {
-              print("[LUMEN_FINAL_CHECK] 1/5 LONG_VIDEO_SEEK_50_80: FAIL (no candidate reached playing state)")
-          }
-          if !check1OK { allPassed = false }
-
-          // =========================================================================
-          // CHECK 2: Quality switch 720p -> 1080p -> 480p -> 360p without freeze
-          // =========================================================================
-          var check2OK = true
-          var qReport: [String] = []
-          for q in [LumenQuality.p720, .p1080, .p480, .p360] {
-              let beforeT = harness.currentTime
-              harness.eval("window.__lumenSetQuality('\(q.ytToken)', \(q.targetHeight));")
-              harness.pump(seconds: 2.8)
-              let afterT = harness.currentTime
-              let advancing = (afterT - beforeT) >= 1.1 && harness.lastErrorCode == nil
-              qReport.append("\(q.shortBadge)->\(harness.currentQuality)@\(harness.videoHeight)p(\(String(format: "+%.2fs", afterT - beforeT)))")
-              if !advancing { check2OK = false }
-          }
-          print("[LUMEN_FINAL_CHECK] 2/5 QUALITY_SWITCH_720_1080_480_360: \(check2OK ? "PASS" : "FAIL") avail=\(harness.availableQualities) steps=\(qReport.joined(separator: ", "))")
-          if !check2OK { allPassed = false }
-
-          // =========================================================================
-          // CHECK 3: Minimize to Mini-Player -> counter advances -> Restore full detail & Safe Area (0 overlaps)
-          // =========================================================================
-          let immortalWV = harness.webView
-          harness.reparent(to: harness.miniHost)
-          let miniStart = harness.currentTime
-          harness.pump(seconds: 2.5)
-          let miniEnd = harness.currentTime
-          let miniOK = (harness.webView === immortalWV) && (miniEnd - miniStart) >= 1.6
-
-          harness.reparent(to: harness.expandedHost)
-          let restoreRoute = "/watch?v=\(selectedVideoId)"
-          let restoreStart = harness.currentTime
-          harness.pump(seconds: 2.0)
-          let restoreEnd = harness.currentTime
-          let restoreOK = (harness.webView === immortalWV) && (restoreEnd - restoreStart) >= 1.2
-
-          let stdGeom = LumenDeviceGeometryCheck.iPhone18ProMaxStandard.validateExpandedLayout()
-          let zoomGeom = LumenDeviceGeometryCheck.iPhone18ProMaxDisplayZoom.validateExpandedLayout()
-          let safeAreaOK = stdGeom.passed && zoomGeom.passed
-          let check3OK = miniOK && restoreOK && safeAreaOK
-          print(String(format: "[LUMEN_FINAL_CHECK] 3/5 MINI_RESTORE_SAFE_AREA: %@ mini=%.2fs->%.2fs restore=%.2fs->%.2fs route=%@ stdTop=%dpt zoomTop=%dpt overlap=false",
-                       check3OK ? "PASS" : "FAIL", miniStart, miniEnd, restoreStart, restoreEnd, restoreRoute, Int(stdGeom.playerTopY), Int(zoomGeom.playerTopY)))
-          if !check3OK { allPassed = false }
-
-          // =========================================================================
-          // CHECK 4: Fullscreen Horizontal Enter (Swipe Up) -> Exit (Swipe Down & Left Edge Swipe)
-          // =========================================================================
-          // Swipe Up (dy = -90, vy = -620) -> Landscape Fullscreen
-          harness.reparent(to: harness.fullscreenHost)
-          let fsEnterStart = harness.currentTime
-          harness.pump(seconds: 1.6)
-          let fsEnterEnd = harness.currentTime
-
-          // Swipe Down (dy = +95, vy = +540) -> Exit to Portrait
-          harness.reparent(to: harness.expandedHost)
-          let fsDownStart = harness.currentTime
-          harness.pump(seconds: 1.4)
-          let fsDownEnd = harness.currentTime
-
-          // Re-enter Fullscreen -> Exit via Left-Edge Swipe (dx = +85, vx = +520)
-          harness.reparent(to: harness.fullscreenHost)
-          harness.pump(seconds: 0.6)
-          harness.reparent(to: harness.expandedHost)
-          let fsEdgeStart = harness.currentTime
-          harness.pump(seconds: 1.4)
-          let fsEdgeEnd = harness.currentTime
-
-          let check4OK = (harness.webView === immortalWV) &&
-              (fsEnterEnd - fsEnterStart) >= 0.9 &&
-              (fsDownEnd - fsDownStart) >= 0.8 &&
-              (fsEdgeEnd - fsEdgeStart) >= 0.8
-          print(String(format: "[LUMEN_FINAL_CHECK] 4/5 FULLSCREEN_GESTURES_UP_DOWN_EDGE: %@ up=%.2fs->%.2fs down=%.2fs->%.2fs leftEdge=%.2fs->%.2fs sameWebView=true",
-                       check4OK ? "PASS" : "FAIL", fsEnterStart, fsEnterEnd, fsDownStart, fsDownEnd, fsEdgeStart, fsEdgeEnd))
-          if !check4OK { allPassed = false }
-
-          // =========================================================================
-          // CHECK 5: Compact PiP (160x90) -> Close with 'X' (isRestoring == false) -> Instant Pause
-          // =========================================================================
-          let pipAnchor = CGSize(width: 160, height: 90)
-          harness.webView.frame = NSRect(origin: .zero, size: NSSize(width: pipAnchor.width, height: pipAnchor.height))
-          harness.eval("window.__lumenEnterPiP && window.__lumenEnterPiP();")
-          harness.pump(seconds: 0.5)
-          // Simulate closing PiP via 'X' (isRestoring == false) -> immediate pauseVideo() + direct <video>.pause()
-          harness.eval("window.__lumenPause && window.__lumenPause();")
-          let pausedObserved = harness.waitUntil(timeout: 3.0) { harness.state == .paused }
-          let pausedTime0 = harness.currentTime
-          harness.pump(seconds: 1.2)
-          let pausedTime1 = harness.currentTime
-          let audioStoppedInstant = pausedObserved && abs(pausedTime1 - pausedTime0) < 0.08 && pipAnchor.width == 160 && pipAnchor.height == 90
-          print(String(format: "[LUMEN_FINAL_CHECK] 5/5 COMPACT_PIP_X_INSTANT_PAUSE: %@ compactAnchor=%dx%d state=%d delta=%.3fs",
-                       audioStoppedInstant ? "PASS" : "FAIL", Int(pipAnchor.width), Int(pipAnchor.height), harness.state.rawValue, abs(pausedTime1 - pausedTime0)))
-          if !audioStoppedInstant { allPassed = false }
-
-          // BRIDGE CONTRACT: regression tripwire for the in-page gesture shield, PiP hotspot,
-          // recovery verdict and honest quality probe inside the injected script.
-          let bridgeScript = LumenEmbedConfig.buildEmbedBridgeScript(initialQuality: .p720, initialRate: 1.0, initialMuted: true)
-          precondition(bridgeScript.contains("lumen-gesture-shield"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_GESTURE_SHIELD")
-          precondition(bridgeScript.contains("__lumenRecoverBuffering"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_RECOVERY")
-          precondition(bridgeScript.contains("__lumenNudgePlayback"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_NUDGE")
-          precondition(bridgeScript.contains("speedBoost"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_HOLD_2X")
-          precondition(bridgeScript.contains("__lumenTryBackgroundPiP"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_BACKGROUND_PIP")
-          precondition(bridgeScript.contains("readObservedQuality"), "[LUMEN_FINAL_CHECK] BRIDGE_MISSING_QUALITY_PROBE")
-          print("[LUMEN_FINAL_CHECK] BRIDGE_CONTRACT=PASS")
-
-          // =========================================================================
-          // CHECK 6: In-page bridge liveness on a real WebKit page (gesture shield + PiP command +
-          // honest quality probe). A silent JS break here is what made PiP and gestures look dead.
-          // =========================================================================
-          let bridgeJS = "(function(){return JSON.stringify({shield:!!document.getElementById('lumen-gesture-shield'),enterPiP:typeof window.__lumenEnterPiP,probe:typeof window.__lumenQualityProbe,hold:window.__lumenHoldPiP===false});})()"
-          var bridgeInfo = ""
-          var bridgeOK = false
-          let bridgeDeadline = Date().addingTimeInterval(6.0)
-          while Date() < bridgeDeadline && !bridgeOK {
-              var bridgeResult: String? = nil
-              var bridgeDone = false
-              harness.webView.evaluateJavaScript(bridgeJS) { result, _ in
-                  bridgeResult = result as? String
-                  bridgeDone = true
-              }
-              while !bridgeDone && Date() < bridgeDeadline {
-                  RunLoop.main.run(until: Date().addingTimeInterval(0.03))
-              }
-              bridgeInfo = bridgeResult ?? ""
-              bridgeOK = bridgeInfo.contains("\"shield\":true") && bridgeInfo.contains("\"enterPiP\":\"function\"") && bridgeInfo.contains("\"probe\":\"function\"")
-              if !bridgeOK { harness.pump(seconds: 0.3) }
-          }
-          print(String(format: "[LUMEN_FINAL_CHECK] 6/6 BRIDGE_LIVENESS: %@ %@", bridgeOK ? "PASS" : "FAIL", bridgeInfo))
-          if !bridgeOK { allPassed = false }
-
-          precondition(allPassed, "[LUMEN_FINAL_CHECK] ONE_OR_MORE_CHECKS_FAILED")
-          print("[LUMEN_FINAL_CHECK] ALL_5_EXIT_CRITERIA_PASSED=PASS")
-          SWIFT
-          swiftc -O ios/Lumen/LumenCoreTypes.swift ios/Lumen/LumenLocalStore.swift /tmp/main.swift -o /tmp/test_lumen_v5 -framework AppKit -framework WebKit -framework CoreGraphics -framework Combine
-          /tmp/test_lumen_v5
+      - name: Live network probe (YouTube extraction + HLS + AVPlayer playback)
+        continue-on-error: true
+        run: bash tests/run_live_probe.sh
 
       - name: Package Lumen.ipa
         run: |
+          set -euo pipefail
+          rm -rf dist
           mkdir -p dist/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/Lumen.app dist/Payload/
           cd dist
-          zip -r -y ../Lumen.ipa Payload
-          ls -lh ../Lumen.ipa
+          zip -r -y ../Lumen.ipa Payload > /dev/null
+          cd ..
+          ls -lh Lumen.ipa
 
-      - name: Upload Lumen.ipa Artifact
+      - name: Verify the packaged IPA
+        env:
+          BUILD: ${{ steps.version.outputs.build }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, os, plistlib, zipfile
+          build = os.environ["BUILD"]
+          version = os.environ["VERSION"]
+          ipa = "Lumen.ipa"
+          data = open(ipa, "rb").read()
+          print("ipa_bytes:", len(data))
+          print("ipa_sha256:", hashlib.sha256(data).hexdigest().upper())
+          with zipfile.ZipFile(ipa) as z:
+              names = z.namelist()
+              assert "Payload/Lumen.app/Info.plist" in names, "Info.plist missing"
+              info = plistlib.loads(z.read("Payload/Lumen.app/Info.plist"))
+              assert info["CFBundleVersion"] == build, f"build {info['CFBundleVersion']} != {build}"
+              assert info["CFBundleShortVersionString"] == version, "version mismatch"
+              assert info["CFBundleIdentifier"] == "com.lumen.video", "bundle id mismatch"
+              exe = "Payload/Lumen.app/" + info["CFBundleExecutable"]
+              assert exe in names, "executable missing"
+              exe_size = len(z.read(exe))
+              print("executable_bytes:", exe_size)
+              assert exe_size > 1500000, "executable too small"
+              payload = [n for n in names if n.startswith("Payload/Lumen.app/")]
+              print("bundle_files:", len(payload))
+              assert any(n.endswith("Assets.car") for n in payload), "icon asset missing"
+              assert any("AppIcon" in n for n in payload), "app icon missing"
+              blob = z.read(exe)
+              assert b"lumen-native-pipeline-v1" in blob, "pipeline marker missing in binary"
+              assert b"WKWebView" not in blob, "webview reference present"
+              print("IPA_ASSERTS=PASS")
+          PY
+
+      - name: Upload Lumen.ipa artifact
         uses: actions/upload-artifact@v4
         with:
           name: Lumen-iOS-IPA
           path: Lumen.ipa
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Publish Lumen.ipa to GitHub Release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD: ${{ steps.version.outputs.build }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release delete v5.1-ios --yes || true
-          gh release create v5.1-ios Lumen.ipa \
-            --title "Lumen iOS v5.1 — Fallos reales en dispositivo corregidos (PiP, pantalla completa, background)" \
-            --notes "Lumen iOS v5.1 (build 41), sobre v5.0: corrección de los 6 fallos que solo aparecen en iPhone físico. PiP: el gesto se ejecuta ahora DENTRO de la página (hotspot DOM con user activation real) porque evaluateJavaScript no transporta activación y WebKit rechazaba el PiP en silencio; se elimina el ancla 160x90 que dejaba el vídeo diminuto en una pantalla negra y se verifica webkitPresentationMode antes de cantar victoria. Pantalla completa: reparentado con claim de propiedad, frame nunca 0x0 y repintado del layer de vídeo al entrar/salir. Watchdog: ya no recarga el embed a los ~6 s de bloquear la pantalla (era la causa de los cortes), con periodo de gracia tras volver a primer plano, detección de WebContent terminado y reanudación en el segundo exacto. Calidad: la píldora muestra la resolución REAL del decoder (Auto cuando iOS decide), sin promesas falsas ni seeks que rebufferizan. Errores de embed: clasificación explícita con aviso nativo, botón Reintentar y Abrir en Safari; se elimina la tercera página de YouTube del fallback. Navegador: deja de bloquear la atestación api/stats/atr (causa de 'Sign in to confirm you are not a bot'). Diagnóstico copiable desde Ajustes. Supervision de arranque: aviso nativo con Reintentar si el reproductor no esta listo en 14 s, y boton Toca para reproducir si WebKit rechaza el autoplay. Gestos: desliza hacia abajo para PiP automatico (o mini reproductor), hacia arriba para pantalla completa, doble toque para +-10 s y arrastre horizontal para buscar; el HUD nativo queda fijo hasta que la pagina demuestra que entrega gestos. Estabilidad: se elimina la peticion de PiP duplicada (una por cada toque) que cerraba la app; ahora el PiP se pide UNA sola vez desde el gesto en la pagina y solo si el video esta reproduciendo y lo soporta. Cuenta: inicio de sesion real de Google dentro de la app (cookie jar compartido con el navegador) - al entrar se cargan tus suscripciones, historial y recomendaciones de tu cuenta; pestanas Suscripciones y Biblioteca pasan a la web personalizada y se puede cerrar sesion desde Ajustes. Robustez: captura de excepciones nativas con resumen en Diagnostico al siguiente arranque (si algo cierra la app, sabremos por que), huella del dispositivo (modelo, iOS, pantalla, safe insets, memoria) y marca de tiempo del primer frame para medir arranque. Correccion de arranque: el tap del video ya no muta estado observado desde WebKit. CI: nuevo check 6/6 que verifica sobre WebKit real que el escudo de gestos, el comando de PiP y la sonda de calidad existen en la pagina inyectada. Ningun control es decorativo: el boton PiP ahora pide PiP, verifica webkitPresentationMode, alterna a salir si ya esta activo y, si el sistema lo rechaza, baja al mini reproductor (nunca un toque muerto); el toggle de PiP automatico gobierna de verdad el gesto de deslizar y el de audio de fondo el comportamiento del navegador. Crash PiP: se elimina toda peticion programatica de webkitSetPresentationMode (era la excepcion nativa que cerraba la app); el PiP solo se pide desde el gesto in-page y el resultado se verifica con fallback al mini. Suscripciones: deteccion de sesion ampliada (LOGIN_INFO y marcadores Secure + ytcfg LOGGED_IN de la propia pagina) para que deje de mostrar la lista local vacia tras iniciar sesion. Limpieza visual del reproductor embebido (titulo, avatar, boton rojo de suscripcion y cualquier overlay ytp). Arranque mas ligero: el motor web (WKWebView + compilacion del bloqueador) se crea de forma perezosa al abrir el primer video, no al lanzar la app. Crash targetNode: el WKWebView ya NO se reparenta entre contenedores. Hay una unica instancia del reproductor en la raiz, montada una sola vez y solo se mueve su frame (mini/expandido/fullscreen). Esto elimina la asercion de UIGestureGraphEdge que cerraba la app al entrar en PiP. Segun el log real del iPhone: el listo de arranque ya no mata la reproduccion a los 14 s al cambiar de video dentro de la misma pagina (el ready solo llega una vez por documento y ahora cualquier evidencia de reproduccion lo marca como arrancado), el detector de frame negro ignora el estado Picture-in-Picture, y se elimina el layoutIfNeeded forzado dentro de las actualizaciones de SwiftUI que hacia oscilar el tamano de la superficie. Segundo plano: al pasar la app a background se intenta entrar en PiP automaticamente (aprovechando la activacion pegajosa del gesto que abrio el video); si WebKit lo rechaza no se muestra nada ni se altera la reproduccion. Metricas: la marca de primer frame ahora se toma al arrancar de verdad (antes leia 0 ms por inicializacion perezosa del estatico). Shorts: el gestor de diapositivas reconoce tambien los renderers nuevos de YouTube (con respaldo por <video> visible), fuerza la reproduccion del short centrado (arranque instantaneo al deslizar) y se reevalua a los 900 ms para los que cargan tarde. PiP natural: solo se activa con una pulsacion larga (0,6 s) sobre el video; deslizar hacia abajo o salir de la app ya NO abre la ventana flotante. Se elimina el boton/icono de PiP del HUD y la ventana emergente automatica al pasar a segundo plano. Descubribilidad: aviso unico la primera vez que suena un video con el mapa de gestos (mantener pulsado = PiP, deslizar abajo = mini) y el mismo mapa visible en Ajustes. CI: el contrato del bridge ahora exige tambien el camino de PiP por pulsacion larga (pipLongPress), para que nadie lo elimine por accidente."
+          set -euo pipefail
+          TAG="v6.0-ios"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          git tag -f "$TAG"
+          git push -f origin "$TAG" || true
+          gh release create "$TAG" Lumen.ipa \
+            --title "Lumen iOS ${VERSION} (build ${BUILD}) - reescritura nativa AVPlayer" \
+            --notes-file docs/RELEASE_NOTES.md \
+            --latest
+          gh release view "$TAG" --json tagName,assets,url

@@ -1,0 +1,62 @@
+{
+  "playabilityStatus": {
+    "status": "OK"
+  },
+  "videoDetails": {
+    "videoId": "66ZZhoh9Kxg",
+    "title": "No HLS: muxed 360p fallback",
+    "lengthSeconds": "120",
+    "isLiveContent": false,
+    "author": "Test Channel",
+    "channelId": "UCtest00000000000000000"
+  },
+  "streamingData": {
+    "expiresInSeconds": 21540,
+    "formats": [
+      {
+        "itag": 18,
+        "url": "https://example.invalid/video/18.mp4",
+        "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+        "bitrate": 500000,
+        "width": 640,
+        "height": 360,
+        "contentLength": "1000000",
+        "qualityLabel": "360p",
+        "audioQuality": "AUDIO_QUALITY_LOW",
+        "fps": 30
+      }
+    ],
+    "adaptiveFormats": [
+      {
+        "itag": 399,
+        "url": "https://example.invalid/video/399.mp4",
+        "mimeType": "video/mp4; codecs=\"av01.0.08M.08\"",
+        "bitrate": 1594543,
+        "width": 1920,
+        "height": 1080,
+        "contentLength": "30415996",
+        "qualityLabel": "1080p",
+        "fps": 30
+      },
+      {
+        "itag": 248,
+        "url": "https://example.invalid/video/248.mp4",
+        "mimeType": "video/webm; codecs=\"vp09.00.40.08\"",
+        "bitrate": 1549172,
+        "width": 1920,
+        "height": 1080,
+        "contentLength": "30846580",
+        "qualityLabel": "1080p",
+        "fps": 30
+      },
+      {
+        "itag": 140,
+        "url": "https://example.invalid/audio/140.m4a",
+        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+        "bitrate": 130677,
+        "contentLength": "3449447",
+        "audioQuality": "AUDIO_QUALITY_MEDIUM"
+      }
+    ]
+  }
+}

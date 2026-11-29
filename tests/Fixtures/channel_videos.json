@@ -1,0 +1,838 @@
+{
+  "responseContext": {
+    "serviceTrackingParams": [
+      {
+        "service": "GFEEDBACK",
+        "params": [
+          {
+            "key": "browse_id",
+            "value": "UCXuqSBlHAE6Xw-yeJA0Tunw"
+          },
+          {
+            "key": "browse_id_prefix",
+            "value": ""
+          },
+          {
+            "key": "route",
+            "value": "channel.videos"
+          },
+          {
+            "key": "is_owner",
+            "value": "false"
+          },
+          {
+            "key": "is_alc_surface",
+            "value": "false"
+          },
+          {
+            "key": "logged_in",
+            "value": "0"
+          },
+          {
+            "key": "visitor_data",
+            "value": "CgtxU0Y2OWN0MVY2MCjVw7HYBjIsCgJFUxImEiISIAsMDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSosIBRi4gIK3wJDb1FDQ0FZU3RnRUJ0N21rTm5pczFlbnVWbW16NktlQkt3UmFaVlF0Skk3T0ZsNGVxbDRpVVZwdkN2QlFIZ2FtYktMaER3VzI5bnhjdlJvZkRUSXlvMk44QTFPTF9VbXVQdTljdl9zV19mbmJ2MW9JeHN0OTBvdmRJZXRfNlBPNWpIOEw0TDliTDNHdFE5bDMtbnlMaEw2UFc4Mk4yOWFBUWZtUV82UzRlQ2dsMW5yaW92SWZad2JYUmdmc0RMN0pvWEZtSkxiRTVWSDZhY0VJRDlZNWZHVEc0MzcxNWtrTGlLVVdpenB5V3FmOXUtV2tucHF0aXJQYk9uTmJ0Q2dHTWtVQmRuTEVHY2ZGdG1qbHpqN1l0OUx2a1BBcy1MbDRsOFZIZUM0d1haRDdqYk16d0lzaUNhYWF4cWVfaHFVcEt2Nzh6cU1QeEx4d1cyVzQxT0ZlZ1kxSTdZUFBQd2s%3D"
+          }
+        ]
+      },
+      {
+        "service": "GOOGLE_HELP",
+        "params": [
+          {
+            "key": "browse_id",
+            "value": "UCXuqSBlHAE6Xw-yeJA0Tunw"
+          },
+          {
+            "key": "browse_id_prefix",
+            "value": ""
+          }
+        ]
+      },
+      {
+        "service": "CSI",
+        "params": [
+          {
+            "key": "c",
+            "value": "WEB"
+          },
+          {
+            "key": "cver",
+            "value": "2.20250312.04.00"
+          },
+          {
+            "key": "yt_li",
+            "value": "0"
+          },
+          {
+            "key": "GetChannelPage_rid",
+            "value": "0xad30e74362e5dc8f"
+          }
+        ]
+      },
+      {
+        "service": "GUIDED_HELP",
+        "params": [
+          {
+            "key": "logged_in",
+            "value": "0"
+          }
+        ]
+      },
+      {
+        "service": "ECATCHER",
+        "params": [
+          {
+            "key": "client.version",
+            "value": "2.20261002"
+          },
+          {
+            "key": "client.name",
+            "value": "WEB"
+          }
+        ]
+      }
+    ],
+    "maxAgeSeconds": 300,
+    "mainAppWebResponseContext": {
+      "loggedOut": true,
+      "trackingParam": "k5_fmPxhoXZRC-tAQN0s5CfUnD1Lc9KQdFlzVlln_rtUtetrTU4Ar0yMmwRMkusEmIBwOcCw59TLtslLKPQGSS"
+    },
+    "responseId": "IhMIypLP_9qtmAMVrslJBx0W5QUY",
+    "webResponseContextExtensionData": {
+      "webResponseContextPreloadData": {
+        "preloadMessageNames": [
+          "pageHeaderRenderer",
+          "pageHeaderViewModel",
+          "imageBannerViewModel",
+          "dynamicTextViewModel",
+          "decoratedAvatarViewModel",
+          "avatarViewModel",
+          "contentMetadataViewModel",
+          "flexibleActionsViewModel",
+          "buttonViewModel",
+          "modalWithTitleAndButtonRenderer",
+          "buttonRenderer",
+          "descriptionPreviewViewModel",
+          "engagementPanelSectionListRenderer",
+          "engagementPanelTitleHeaderRenderer",
+          "sectionListRenderer",
+          "itemSectionRenderer",
+          "continuationItemRenderer",
+          "attributionViewModel",
+          "channelMetadataRenderer",
+          "twoColumnBrowseResultsRenderer",
+          "tabRenderer",
+          "channelVideoPlayerRenderer",
+          "recognitionShelfRenderer",
+          "shelfRenderer",
+          "horizontalListRenderer",
+          "lockupViewModel",
+          "thumbnailViewModel",
+          "thumbnailBottomOverlayViewModel",
+          "thumbnailBadgeViewModel",
+          "animatedThumbnailOverlayViewModel",
+          "thumbnailHoverOverlayToggleActionsViewModel",
+          "toggleButtonViewModel",
+          "lockupMetadataViewModel",
+          "sheetViewModel",
+          "listViewModel",
+          "listItemViewModel",
+          "downloadListItemViewModel",
+          "unifiedSharePanelRenderer",
+          "avatarStackViewModel",
+          "dialogViewModel",
+          "dialogHeaderViewModel",
+          "badgeViewModel",
+          "menuRenderer",
+          "gridChannelRenderer",
+          "metadataBadgeRenderer",
+          "collectionThumbnailViewModel",
+          "thumbnailOverlayBadgeViewModel",
+          "thumbnailHoverOverlayViewModel",
+          "reelShelfRenderer",
+          "menuNavigationItemRenderer",
+          "shortsLockupViewModel",
+          "reelPlayerOverlayRenderer",
+          "postRenderer",
+          "backstageImageRenderer",
+          "commentActionButtonsRenderer",
+          "toggleButtonRenderer",
+          "hintRenderer",
+          "bubbleHintRenderer",
+          "menuServiceItemRenderer",
+          "expandableTabRenderer",
+          "desktopTopbarRenderer",
+          "topbarLogoRenderer",
+          "fusionSearchboxRenderer",
+          "panelFooterViewModel",
+          "basicContentViewModel",
+          "topbarMenuButtonRenderer",
+          "multiPageMenuRenderer",
+          "hotkeyDialogRenderer",
+          "hotkeyDialogSectionRenderer",
+          "hotkeyDialogSectionOptionRenderer",
+          "microformatDataRenderer"
+        ]
+      },
+      "hasDecorated": true
+    }
+  },
+  "contents": {
+    "twoColumnBrowseResultsRenderer": {
+      "tabs": [
+        {
+          "tabRenderer": {
+            "title": "Home",
+            "selected": true,
+            "content": {
+              "sectionListRenderer": {
+                "contents": [
+                  {
+                    "itemSectionRenderer": {
+                      "contents": [
+                        {
+                          "shelfRenderer": {
+                            "title": {
+                              "runs": [
+                                {
+                                  "text": "Videos",
+                                  "navigationEndpoint": {
+                                    "clickTrackingParams": "CNYIEKzuExgAIhMIypLP_9qtmAMVrslJBx0W5QUYygEEVvnqyg==",
+                                    "commandMetadata": {
+                                      "webCommandMetadata": {
+                                        "url": "/@LinusTechTips/videos?view=0&sort=dd&shelf_id=4",
+                                        "webPageType": "WEB_PAGE_TYPE_CHANNEL",
+                                        "rootVe": 3611,
+                                        "apiUrl": "/youtubei/v1/browse"
+                                      }
+                                    },
+                                    "browseEndpoint": {
+                                      "browseId": "UCXuqSBlHAE6Xw-yeJA0Tunw",
+                                      "params": "EgZ2aWRlb3MYAyAAcATyBg0KCzoEIgIIBKIBAggB",
+                                      "canonicalBaseUrl": "/@LinusTechTips"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "content": {
+                              "horizontalListRenderer": {
+                                "items": [
+                                  {
+                                    "lockupViewModel": {
+                                      "contentImage": {
+                                        "thumbnailViewModel": {
+                                          "image": {
+                                            "sources": [
+                                              {
+                                                "url": "https://i.ytimg.com/vi/IIDlBDBn4Bw/hq720.jpg?sqp=-oaymwEcCOgCEMoBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLAdIavQ5YYZ_Q6PVeyW6FSd9LOEWA",
+                                                "width": 360,
+                                                "height": 202
+                                              },
+                                              {
+                                                "url": "https://i.ytimg.com/vi/IIDlBDBn4Bw/hq720.jpg?sqp=-oaymwEcCNAFEJQDSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLA3LGrZSainP-9ytabBok9vPQOSGQ",
+                                                "width": 720,
+                                                "height": 404
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "metadata": {
+                                        "lockupMetadataViewModel": {
+                                          "title": {
+                                            "content": "I am One Failure Away From Data Loss"
+                                          },
+                                          "metadata": {
+                                            "contentMetadataViewModel": {
+                                              "metadataRows": [
+                                                {
+                                                  "metadataParts": [
+                                                    {
+                                                      "text": {
+                                                        "content": "27K views"
+                                                      }
+                                                    },
+                                                    {
+                                                      "text": {
+                                                        "content": "33 minutes ago"
+                                                      },
+                                                      "accessibilityLabel": "33 minutes ago"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "contentId": "IIDlBDBn4Bw",
+                                      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "watchEndpoint": {
+                                                "videoId": "IIDlBDBn4Bw"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "lockupViewModel": {
+                                      "contentImage": {
+                                        "thumbnailViewModel": {
+                                          "image": {
+                                            "sources": [
+                                              {
+                                                "url": "https://i.ytimg.com/vi/vOTsLo-nT5I/hq720.jpg?sqp=-oaymwEcCOgCEMoBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLCtm0rdI7FPdKPx_hFInmTu1w0OdA",
+                                                "width": 360,
+                                                "height": 202
+                                              },
+                                              {
+                                                "url": "https://i.ytimg.com/vi/vOTsLo-nT5I/hq720.jpg?sqp=-oaymwEcCNAFEJQDSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLAvz5XvZBxOjeyHq1jepHMRE6N6JQ",
+                                                "width": 720,
+                                                "height": 404
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "metadata": {
+                                        "lockupMetadataViewModel": {
+                                          "title": {
+                                            "content": "The $40 GTA 6 Gaming Setup is MUCH Better Than You'd Think"
+                                          },
+                                          "metadata": {
+                                            "contentMetadataViewModel": {
+                                              "metadataRows": [
+                                                {
+                                                  "metadataParts": [
+                                                    {
+                                                      "text": {
+                                                        "content": "992K views"
+                                                      }
+                                                    },
+                                                    {
+                                                      "text": {
+                                                        "content": "1 day ago"
+                                                      },
+                                                      "accessibilityLabel": "1 day ago"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "contentId": "vOTsLo-nT5I",
+                                      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "watchEndpoint": {
+                                                "videoId": "vOTsLo-nT5I"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "lockupViewModel": {
+                                      "contentImage": {
+                                        "thumbnailViewModel": {
+                                          "image": {
+                                            "sources": [
+                                              {
+                                                "url": "https://i.ytimg.com/vi/dei21VQ_NuU/hq720.jpg?sqp=-oaymwEcCOgCEMoBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLAFx_T0SFdgDuo2SEZqJ_Ns4BqHdg",
+                                                "width": 360,
+                                                "height": 202
+                                              },
+                                              {
+                                                "url": "https://i.ytimg.com/vi/dei21VQ_NuU/hq720.jpg?sqp=-oaymwEcCNAFEJQDSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLAQtQu8662yE5EuVCVvXiqjnla7GQ",
+                                                "width": 720,
+                                                "height": 404
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "metadata": {
+                                        "lockupMetadataViewModel": {
+                                          "title": {
+                                            "content": "You Were Right About my Braces"
+                                          },
+                                          "metadata": {
+                                            "contentMetadataViewModel": {
+                                              "metadataRows": [
+                                                {
+                                                  "metadataParts": [
+                                                    {
+                                                      "text": {
+                                                        "content": "1.3M views"
+                                                      }
+                                                    },
+                                                    {
+                                                      "text": {
+                                                        "content": "1 day ago"
+                                                      },
+                                                      "accessibilityLabel": "1 day ago"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "contentId": "dei21VQ_NuU",
+                                      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "watchEndpoint": {
+                                                "videoId": "dei21VQ_NuU"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "lockupViewModel": {
+                                      "contentImage": {
+                                        "thumbnailViewModel": {
+                                          "image": {
+                                            "sources": [
+                                              {
+                                                "url": "https://i.ytimg.com/vi/ZDeaO8OvjSk/hq720.jpg?sqp=-oaymwEcCOgCEMoBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLCGQJ0TnJsOsYK6SeZ8vN70kWAl6A",
+                                                "width": 360,
+                                                "height": 202
+                                              },
+                                              {
+                                                "url": "https://i.ytimg.com/vi/ZDeaO8OvjSk/hq720.jpg?sqp=-oaymwEcCNAFEJQDSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLAIFaHcFrmGstUk4ng4m01KIwC06w",
+                                                "width": 720,
+                                                "height": 404
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "metadata": {
+                                        "lockupMetadataViewModel": {
+                                          "title": {
+                                            "content": "I Challenged 4 Tech YouTubers to Build the Best $1000 Gaming PC [2026]"
+                                          },
+                                          "metadata": {
+                                            "contentMetadataViewModel": {
+                                              "metadataRows": [
+                                                {
+                                                  "metadataParts": [
+                                                    {
+                                                      "text": {
+                                                        "content": "Linus Tech Tips and 4 more"
+                                                      }
+                                                    }
+                                                  ]
+                                                },
+                                                {
+                                                  "metadataParts": [
+                                                    {
+                                                      "text": {
+                                                        "content": "1.6M views"
+                                                      }
+                                                    },
+                                                    {
+                                                      "text": {
+                                                        "content": "2 days ago"
+                                                      },
+                                                      "accessibilityLabel": "2 days ago"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "contentId": "ZDeaO8OvjSk",
+                                      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "watchEndpoint": {
+                                                "videoId": "ZDeaO8OvjSk"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "lockupViewModel": {
+                                      "contentImage": {
+                                        "thumbnailViewModel": {
+                                          "image": {
+                                            "sources": [
+                                              {
+                                                "url": "https://i.ytimg.com/vi/cm94WV0ReKg/hq720.jpg?sqp=-oaymwEcCOgCEMoBSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLARCV-l5SSrzbHM1o4HZfe6-aXCUQ",
+                                                "width": 360,
+                                                "height": 202
+                                              },
+                                              {
+                                                "url": "https://i.ytimg.com/vi/cm94WV0ReKg/hq720.jpg?sqp=-oaymwEcCNAFEJQDSFXyq4qpAw4IARUAAIhCGAFwAcABBg==&rs=AOn4CLAVEggzwVpwu4gJ0lrVItw7Fw16TA",
+                                                "width": 720,
+                                                "height": 404
+                                              }
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "metadata": {
+                                        "lockupMetadataViewModel": {
+                                          "title": {
+                                            "content": "These AI Game Mash-ups are Absolutely CURSED"
+                                          },
+                                          "metadata": {
+                                            "contentMetadataViewModel": {
+                                              "metadataRows": [
+                                                {
+                                                  "metadataParts": [
+                                                    {
+                                                      "text": {
+                                                        "content": "764K views"
+                                                      }
+                                                    },
+                                                    {
+                                                      "text": {
+                                                        "content": "4 days ago"
+                                                      },
+                                                      "accessibilityLabel": "4 days ago"
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      },
+                                      "contentId": "cm94WV0ReKg",
+                                      "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                      "rendererContext": {
+                                        "commandContext": {
+                                          "onTap": {
+                                            "innertubeCommand": {
+                                              "watchEndpoint": {
+                                                "videoId": "cm94WV0ReKg"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "metadata": {
+    "channelMetadataRenderer": {
+      "title": "Linus Tech Tips",
+      "description": "Linus Tech Tips is a passionate team of \"professionally curious\" experts in consumer technology and video production who aim to educate and entertain.\n\nSponsorship Inquiries: partnerships@linusmediagroup.com\n",
+      "rssUrl": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXuqSBlHAE6Xw-yeJA0Tunw",
+      "externalId": "UCXuqSBlHAE6Xw-yeJA0Tunw",
+      "keywords": "Unboxing Review Computer Hardware Motherboard Intel AMD NVIDIA gaming",
+      "ownerUrls": [
+        "http://www.youtube.com/@LinusTechTips"
+      ],
+      "avatar": {
+        "thumbnails": [
+          {
+            "url": "https://yt3.googleusercontent.com/gnvYLhXy8FAlPXZ2RTrkrgj-5kyt0vdE2FUGVOiKGdEZIa-wN5A-7nwZBlWJLzUMmoh1NWAU=s900-c-k-c0x00ffffff-no-rj",
+            "width": 900,
+            "height": 900
+          }
+        ]
+      },
+      "channelUrl": "https://www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw",
+      "isFamilySafe": true,
+      "availableCountryCodes": [
+        "LY",
+        "MP",
+        "BO",
+        "AL",
+        "BT",
+        "KZ",
+        "FO",
+        "SM",
+        "GN",
+        "AD",
+        "GL",
+        "GP",
+        "MW",
+        "KI",
+        "LC",
+        "TW",
+        "NZ",
+        "PR",
+        "PT",
+        "SC",
+        "AF",
+        "CF",
+        "LU",
+        "HR",
+        "WF",
+        "PW",
+        "EC",
+        "TF",
+        "UA",
+        "ZM",
+        "FJ",
+        "CU",
+        "BR",
+        "MS",
+        "CN",
+        "TK",
+        "BI",
+        "KE",
+        "KG",
+        "BJ",
+        "DM",
+        "GG",
+        "BD",
+        "FM",
+        "GI",
+        "UM",
+        "GR",
+        "LI",
+        "CI",
+        "PL",
+        "ME",
+        "AR",
+        "MO",
+        "LA",
+        "NG",
+        "CK",
+        "RO",
+        "CL",
+        "BA",
+        "JM",
+        "KM",
+        "DE",
+        "NI",
+        "KN",
+        "NE",
+        "BN",
+        "NU",
+        "QA",
+        "NP",
+        "SN",
+        "TC",
+        "BS",
+        "TJ",
+        "GE",
+        "MU",
+        "TO",
+        "BH",
+        "IT",
+        "JP",
+        "SE",
+        "IL",
+        "KP",
+        "AZ",
+        "SJ",
+        "UG",
+        "MX",
+        "WS",
+        "BB",
+        "TD",
+        "GM",
+        "VC",
+        "PY",
+        "SK",
+        "CZ",
+        "FK",
+        "TH",
+        "FI",
+        "SB",
+        "ID",
+        "AS",
+        "IR",
+        "DJ",
+        "AW",
+        "PH",
+        "JE",
+        "GU",
+        "SO",
+        "PF",
+        "TM",
+        "NA",
+        "BE",
+        "SA",
+        "BW",
+        "MR",
+        "RS",
+        "SL",
+        "GD",
+        "BQ",
+        "MM",
+        "HT",
+        "NF",
+        "GS",
+        "NO",
+        "AO",
+        "CY",
+        "LV",
+        "CW",
+        "MY",
+        "ER",
+        "ES",
+        "MG",
+        "MN",
+        "VU",
+        "CG",
+        "PG",
+        "BV",
+        "IS",
+        "VG",
+        "CC",
+        "YT",
+        "CO",
+        "ML",
+        "YE",
+        "KY",
+        "AG",
+        "AX",
+        "MA",
+        "MD",
+        "MT",
+        "MZ",
+        "TL",
+        "SV",
+        "TN",
+        "GQ",
+        "RE",
+        "IM",
+        "ST",
+        "PN",
+        "ZW",
+        "IO",
+        "KH",
+        "BY",
+        "PS",
+        "DK",
+        "BM",
+        "FR",
+        "UY",
+        "BF",
+        "DO",
+        "BG",
+        "BZ",
+        "LK",
+        "IN",
+        "TR",
+        "CM",
+        "LT",
+        "AM",
+        "MF",
+        "GF",
+        "PK",
+        "HM",
+        "HN",
+        "RW",
+        "MV",
+        "AT",
+        "LS",
+        "EH",
+        "PM",
+        "GA",
+        "EE",
+        "SZ",
+        "GH",
+        "SY",
+        "BL",
+        "VI",
+        "CH",
+        "KW",
+        "CV",
+        "DZ",
+        "NL",
+        "SH",
+        "PA",
+        "SD",
+        "MQ",
+        "CX",
+        "HU",
+        "RU",
+        "TT",
+        "AQ",
+        "SX",
+        "JO",
+        "MH",
+        "PE",
+        "VE",
+        "LB",
+        "VN",
+        "AE",
+        "CA",
+        "AI",
+        "CD",
+        "SG",
+        "ET",
+        "HK",
+        "GT",
+        "OM",
+        "IQ",
+        "NR",
+        "MK",
+        "NC",
+        "VA",
+        "SR",
+        "AU",
+        "TZ",
+        "EG",
+        "US",
+        "SS",
+        "MC",
+        "KR",
+        "GW",
+        "TV",
+        "SI",
+        "CR",
+        "LR",
+        "GB",
+        "GY",
+        "TG",
+        "UZ",
+        "IE",
+        "ZA"
+      ],
+      "androidDeepLink": "android-app://com.google.android.youtube/http/www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw",
+      "androidAppindexingLink": "android-app://com.google.android.youtube/http/www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw",
+      "iosAppindexingLink": "ios-app://544007664/vnd.youtube/www.youtube.com/channel/UCXuqSBlHAE6Xw-yeJA0Tunw",
+      "vanityChannelUrl": "http://www.youtube.com/@LinusTechTips"
+    }
+  }
+}
